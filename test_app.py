@@ -241,3 +241,21 @@ def test_broken_database_falls_back_to_sqlite(monkeypatch):
     assert store.URL is None and "database failed" in store.status
     assert store.run("SELECT 1") == [(1,)]
     assert "database failed" in TestClient(app.app).get("/health").json()["storage"]
+
+
+def test_exact_name_in_question_is_never_ranked_out(monkeypatch):
+    import numpy
+    class F:
+        def embed(self, t, **kw): return [numpy.ones(384) for _ in t]
+        def query_embed(self, q): return [numpy.ones(384)]
+        def rerank(self, q, t, **kw): return [0.0 if "Upper Valley" in x else 1.0 for x in t]  # a bad ranker
+    monkeypatch.setitem(app._models, "e", F()); monkeypatch.setitem(app._models, "r", F())
+    texts = [f"The Branch{n} office employs {n} people." for n in range(40)] + ["The Upper Valley office employs 96 people."]
+    doc = app.index([{"page": n, "text": t} for n, t in enumerate(texts, 1)])
+    found = app.retrieve(doc, "how many people work at upper valley?")
+    assert any("96 people" in c["text"] for c in found) and len(found) == 4
+
+
+def test_page_title_is_kept_above_sub_headings():
+    parts = app.chunk([(1, "Upper Valley Branch\nOverview\nStaff number 96.")])
+    assert parts[0]["text"] == "Upper Valley Branch, Overview: Staff number 96."

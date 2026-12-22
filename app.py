@@ -64,7 +64,7 @@ def sections(text):
         if 0 < len(words) <= 7 and words[0][0].isupper() and line.strip()[-1] not in ".,;:!?" and sum(w[0].isupper() for w in words) * 2 >= len(words):
             if body:
                 out.append((head, "\n".join(body)))
-            head, body = " ".join(words), []
+            head, body = ", ".join(filter(None, [head if not body else "", " ".join(words)])), []
         else:
             body.append(line)
     out.append((head, "\n".join(body)))
@@ -175,6 +175,22 @@ def get_doc(doc_id):
     return docs[doc_id]
 
 
+STOP = set("a an and are at be by do does for from how in is it many me of on or the this to was what when where which who with work".split())
+
+
+def name_matches(chunks, question):
+    """Passages holding a rare two-word phrase from the question, such as a branch or person's name."""
+    words, found = tokens(question), []
+    texts = [" " + " ".join(tokens(c["text"])) + " " for c in chunks]
+    for first, second in zip(words, words[1:]):
+        if first in STOP or second in STOP:
+            continue
+        hits = [i for i, t in enumerate(texts) if f" {first} {second} " in t]
+        if len(hits) <= 10:
+            found += [i for i in hits if i not in found]
+    return found
+
+
 def retrieve(doc_id, question, k=4, mode="rerank" if RERANK else "hybrid"):
     doc = get_doc(doc_id)
     n = min(12, len(doc["chunks"]))
@@ -193,6 +209,10 @@ def retrieve(doc_id, question, k=4, mode="rerank" if RERANK else "hybrid"):
     if mode == "rerank":
         ranked = reranker().rerank(question, [doc["chunks"][i]["text"] for i in best], batch_size=4)
         best = [i for _, i in sorted(zip(ranked, best), reverse=True)]
+    named = name_matches(doc["chunks"], question)
+    if named:  # exact names go first, keeping one place for the best other passage
+        named.sort(key=lambda i: best.index(i) if i in best else len(best))
+        best = named[:k - 1] + [i for i in best if i not in named[:k - 1]]
     return [doc["chunks"][i] for i in best[:k]]
 
 
