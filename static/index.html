@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DocuChat</title>
+<link href="https://fonts.googleapis.com/css2?family=Literata:wght@400;700&family=Karla:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#fbfcfe;--desk:#dfe6ee;--ink:#17233b;--pen:#2447b5;--mark:#ffe45c}
+*{box-sizing:border-box}body{margin:0;background:var(--desk);color:var(--ink);font:16px/1.55 Karla,sans-serif}
+main{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px;height:100vh}
+section{background:var(--paper);padding:24px;overflow:auto;border-radius:3px}
+#sheet{font-family:Literata,serif;border-left:3px double #e59a9a}
+h1{font-family:Literata,serif;margin:0 0 4px}
+.src{padding:8px 0;border-bottom:1px solid var(--desk)}.src.on{background:var(--mark)}
+button{font:700 15px Karla,sans-serif;background:var(--pen);color:#fff;border:0;border-radius:3px;padding:9px 16px;cursor:pointer}
+button.cite{background:var(--mark);color:var(--ink);padding:0 6px;margin:0 2px}
+button:disabled{opacity:.5}input[type=text]{flex:1;padding:9px;font:inherit;border:1px solid var(--ink);border-radius:3px;min-width:0}
+form{display:flex;gap:8px;margin:12px 0}.q{font-weight:700;margin-top:18px}.a{white-space:pre-wrap}
+:focus-visible{outline:3px solid var(--pen);outline-offset:2px}
+@media(max-width:760px){main{grid-template-columns:1fr;height:auto}}
+</style></head><body><main>
+<section><h1>DocuChat</h1><div>Ask a PDF a question. Click a number to see the passage.</div>
+<form id="up"><input type="file" id="file" accept="application/pdf" required><button>Upload</button></form>
+<div id="status" role="status">Upload a text PDF, up to 5 MB.</div>
+<div id="chat" aria-live="polite"></div>
+<form id="ask"><input type="text" id="q" placeholder="What does it say about…" aria-label="Question" minlength="2" maxlength="500" required><button id="go" disabled>Ask</button></form></section>
+<section id="sheet" aria-label="Source passages">Source passages appear here.</section></main>
+<script>
+const $=id=>document.getElementById(id);let docId;
+const el=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls;e.textContent=text||"";return e};
+async function call(url,options){const r=await fetch(url,options);const d=await r.json().catch(()=>({}));
+if(!r.ok)throw new Error(typeof d.detail==="string"?d.detail:"Request failed. Try again.");return d}
+$("up").onsubmit=async e=>{e.preventDefault();const f=new FormData();f.append("file",$("file").files[0]);
+$("status").textContent="Reading and indexing…";$("go").disabled=true;
+try{const d=await call("/upload",{method:"POST",body:f});docId=d.doc_id;$("chat").replaceChildren();$("sheet").textContent="Source passages appear here.";
+$("status").textContent=`${d.name}: ${d.pages} pages indexed.`;$("go").disabled=false}catch(x){$("status").textContent=x.message}};
+function show(sources,n){$("sheet").replaceChildren(...sources.map((s,i)=>{const d=el("div","src"+(i===n?" on":""));
+d.append(el("b","",`[${i+1}] Page ${s.page}`),el("div","",s.text));return d}));$("sheet").children[n]?.scrollIntoView({block:"nearest"})}
+$("ask").onsubmit=async e=>{e.preventDefault();const question=$("q").value;$("go").disabled=true;
+const answer=el("div","a","Searching the document…");$("chat").append(el("div","q",question),answer);
+try{const d=await call("/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({doc_id:docId,question})});
+answer.replaceChildren(...d.answer.split(/(\[\d+\])/).map(part=>{const m=part.match(/^\[(\d+)\]$/);
+if(!m||!d.sources[m[1]-1])return document.createTextNode(part);const b=el("button","cite",m[1]);b.onclick=()=>show(d.sources,m[1]-1);return b}));
+show(d.sources,0);$("q").value=""}catch(x){answer.textContent=x.message}$("go").disabled=false};
+</script></body></html>
