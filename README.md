@@ -1,4 +1,4 @@
-# DocuChati
+# DocuChat
 Ask questions about a PDF and get cited answers.
 
 **Pipeline:** PDF → page-aware chunks → BM25 + vector search (ChromaDB) → rank fusion → cross-encoder re-ranking → Gemini.
