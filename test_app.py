@@ -104,7 +104,7 @@ def test_document_survives_a_restart_and_can_be_deleted(monkeypatch):
     class F:
         def embed(self, texts, **kw):
             import numpy
-            return [numpy.ones(4) for _ in texts]
+            return [numpy.ones(384) for _ in texts]
     monkeypatch.setitem(app._models, "e", F())
     doc_id = app.index([{"page": 1, "text": "kept text"}])
     app.forget(doc_id)  # what a restart does to memory
@@ -119,9 +119,108 @@ def test_citation_check_counts_cited_points():
     assert app.citation_check(answer, 2) == {"cited": 1, "points": 3}
 
 
-def test_stats_report_latency_and_feedback():
+def test_stats_report_latency_and_feedback(monkeypatch):
+    monkeypatch.setenv("ADMIN_KEY", "secret")
     app.timings.clear(); app.votes.update(up=0, down=0)
     app.timings.extend([100, 200, 900])
     client = TestClient(app.app)
     assert client.post("/feedback", json={"helpful": True}).status_code == 200
-    assert client.get("/stats").json() == {"answers": 3, "p50_ms": 200, "p95_ms": 900, "up": 1, "down": 0}
+    assert client.get("/stats", headers={"x-admin-key": "secret"}).json() == {"answers": 3, "p50_ms": 200, "p95_ms": 900, "up": 1, "down": 0}
+
+
+def test_stats_are_private(monkeypatch):
+    client = TestClient(app.app)
+    monkeypatch.delenv("ADMIN_KEY", raising=False)
+    assert client.get("/stats").status_code == 403
+    monkeypatch.setenv("ADMIN_KEY", "secret")
+    assert client.get("/stats", headers={"x-admin-key": "wrong"}).status_code == 403
+
+
+def test_visitor_is_identified_by_the_real_ip_not_the_proxy():
+    from starlette.requests import Request
+    request = Request({"type": "http", "client": ("10.0.0.1", 1), "headers": [
+        (b"cf-connecting-ip", b"203.0.113.5"), (b"x-forwarded-for", b"1.2.3.4, 10.9.9.9")]})
+    assert app.client(request) == "203.0.113.5"
+
+
+def test_original_pdf_is_served_until_deleted(monkeypatch):
+    from reportlab.pdfgen import canvas
+    import io, numpy
+
+    class F:
+        def embed(self, texts, **kw):
+            return [numpy.ones(384) for _ in texts]
+    monkeypatch.setitem(app._models, "e", F())
+    buffer = io.BytesIO()
+    page = canvas.Canvas(buffer)
+    page.drawString(60, 750, "Refunds take 14 days.")
+    page.save()
+    client = TestClient(app.app)
+    doc_id = client.post("/upload", files={"file": ("a.pdf", buffer.getvalue())}).json()["doc_id"]
+    got = client.get(f"/doc/{doc_id}/pdf")
+    assert got.content == buffer.getvalue() and got.headers["content-type"] == "application/pdf"
+    client.delete(f"/doc/{doc_id}")
+    assert client.get(f"/doc/{doc_id}/pdf").status_code == 404
+
+
+def test_heading_stays_with_its_text():
+    parts = app.chunk([(1, "Leave Policy\nStaff get 18 days.\nTravel Rules\nBook early.")])
+    assert [p["text"] for p in parts] == ["Leave Policy: Staff get 18 days.", "Travel Rules: Book early."]
+
+
+def test_scanned_pdf_is_read_by_gemini(monkeypatch):
+    monkeypatch.setattr(app, "gemini", lambda parts: "<<<PAGE 1>>>\nHello.\n<<<PAGE 2>>>\nBye.")
+    assert app.ocr(b"%PDF") == [(1, "Hello."), (2, "Bye.")]
+
+
+def test_two_part_question_searches_each_part(monkeypatch):
+    monkeypatch.setattr(app, "gemini", lambda parts: "leave days\nnotice period")
+    found = {"leave days": "A", "notice period": "B"}
+    monkeypatch.setattr(app, "retrieve", lambda d, q: [{"page": 1, "text": found[q] + d}])
+    texts = [p["text"] for p in app.gather(["x", "y"], "leave days and notice period?", "s")]
+    assert texts == ["Ax", "Ay", "Bx", "By"]
+
+
+def test_search_still_works_if_planning_fails(monkeypatch):
+    def broken(parts):
+        raise RuntimeError("quota")
+    monkeypatch.setattr(app, "gemini", broken)
+    assert app.plan("compare a and b", "compare a and b") == ["compare a and b"]
+
+
+@pytest.fixture
+def fake_embed(monkeypatch):
+    class F:
+        def embed(self, texts, **kw):
+            import numpy
+            return [numpy.ones(384) for _ in texts]
+    monkeypatch.setitem(app._models, "e", F())
+
+
+def pdf_bytes():
+    import io
+    from reportlab.pdfgen import canvas
+    buffer = io.BytesIO()
+    page = canvas.Canvas(buffer)
+    page.drawString(60, 750, "Private salary note.")
+    page.save()
+    return buffer.getvalue()
+
+
+def test_documents_are_private_to_their_owner(fake_embed):
+    owner, stranger = TestClient(app.app), TestClient(app.app)
+    doc_id = owner.post("/upload", files={"file": ("p.pdf", pdf_bytes())}).json()["doc_id"]
+    assert owner.get(f"/doc/{doc_id}/pdf").status_code == 200
+    assert stranger.get(f"/doc/{doc_id}/pdf").status_code == 404
+    assert stranger.delete(f"/doc/{doc_id}").status_code == 404
+    assert stranger.post("/ask", json={"doc_id": doc_id, "question": "salary?"}).status_code == 404
+
+
+def test_account_keeps_documents_across_devices(fake_embed):
+    laptop, phone = TestClient(app.app), TestClient(app.app)
+    doc_id = laptop.post("/upload", files={"file": ("p.pdf", pdf_bytes())}).json()["doc_id"]
+    name = "u" + doc_id[1:12]
+    assert laptop.post("/register", json={"name": name, "password": "longpassword"}).status_code == 200
+    assert phone.post("/login", json={"name": name, "password": "wrong-password"}).status_code == 401
+    assert phone.post("/login", json={"name": name, "password": "longpassword"}).status_code == 200
+    assert [doc_id, "p.pdf"] in phone.get("/me").json()["docs"]
