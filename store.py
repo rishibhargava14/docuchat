@@ -1,5 +1,6 @@
 """Documents saved in Postgres when DATABASE_URL is set, else in a local SQLite file."""
 import json, os, sqlite3, time
+from contextlib import contextmanager
 
 
 
@@ -13,26 +14,47 @@ URL = clean(os.getenv("DATABASE_URL"))
 status = "sqlite"
 
 
-def run(sql, args=()):
+ready = set()
+SCHEMA = ["CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, data TEXT, created DOUBLE PRECISION)",
+          "CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, data BYTEA)",
+          "CREATE TABLE IF NOT EXISTS owners (id TEXT PRIMARY KEY, owner TEXT)",
+          "CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, salt TEXT, hash TEXT)"]
+VECTORS = ["CREATE EXTENSION IF NOT EXISTS vector",
+           "CREATE TABLE IF NOT EXISTS vectors (id TEXT, n INTEGER, embedding vector(384), PRIMARY KEY (id, n))"]
+
+
+def connect():
     if URL:
         import psycopg
-        db, sql = psycopg.connect(URL, connect_timeout=10), sql.replace("?", "%s")
-    else:
-        db = sqlite3.connect(os.getenv("DB_PATH", "docuchat.db"))
+        return psycopg.connect(URL, connect_timeout=10)
+    return sqlite3.connect(os.getenv("DB_PATH", "docuchat.db"))
+
+
+@contextmanager
+def transaction():
+    """One connection, committed together. Tables are created once per database."""
+    db = connect()
     try:
-        with db:  # commits
-            db.cursor().execute("CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, data TEXT, created DOUBLE PRECISION)")
-            db.cursor().execute("CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, data BYTEA)")
-            db.cursor().execute("CREATE TABLE IF NOT EXISTS owners (id TEXT PRIMARY KEY, owner TEXT)")
-            db.cursor().execute("CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, salt TEXT, hash TEXT)")
-            if URL:
-                db.cursor().execute("CREATE EXTENSION IF NOT EXISTS vector")
-                db.cursor().execute("CREATE TABLE IF NOT EXISTS vectors (id TEXT, n INTEGER, embedding vector(384), PRIMARY KEY (id, n))")
+        with db:
             cur = db.cursor()
-            cur.execute(sql, args)
-            return cur.fetchall() if cur.description else []
+            target = URL or os.getenv("DB_PATH", "docuchat.db")
+            if target not in ready:
+                for statement in SCHEMA + (VECTORS if URL else []):
+                    cur.execute(statement)
+            yield cur
+        ready.add(target)
     finally:
         db.close()
+
+
+def sql(text):
+    return text.replace("?", "%s") if URL else text
+
+
+def run(text, args=()):
+    with transaction() as cur:
+        cur.execute(sql(text), args)
+        return cur.fetchall() if cur.description else []
 
 
 def start():
@@ -50,14 +72,26 @@ def start():
         URL = None
 
 
-def save(doc_id, chunks, vectors, keep=20):
-    run("INSERT INTO docs VALUES (?, ?, ?)", (doc_id, json.dumps([chunks, vectors]), time.time()))
-    run("DELETE FROM docs WHERE id NOT IN (SELECT id FROM docs ORDER BY created DESC LIMIT ?)", (keep,))
-    for table in ("files", "owners") + (("vectors",) if URL else ()):
-        run(f"DELETE FROM {table} WHERE id NOT IN (SELECT id FROM docs)")
-    if URL:
-        for n, v in enumerate(vectors):
-            run("INSERT INTO vectors VALUES (?, ?, ?::vector)", (doc_id, n, json.dumps(v)))
+def save(doc_id, chunks, vectors):
+    with transaction() as cur:
+        cur.execute(sql("INSERT INTO docs VALUES (?, ?, ?)"), (doc_id, json.dumps([chunks, vectors]), time.time()))
+        if URL:
+            cur.executemany(sql("INSERT INTO vectors VALUES (?, ?, ?::vector)"),
+                            [(doc_id, n, json.dumps(v)) for n, v in enumerate(vectors)])
+
+
+def prune(user, keep=10, guest_days=7, guest_total=50):
+    """Retention: each person keeps their newest `keep` files; guest files also expire.
+    One person's uploads never remove another account's files. Returns the removed ids."""
+    newest = "SELECT docs.id FROM docs JOIN owners ON owners.id = docs.id WHERE owner = ? ORDER BY created DESC"
+    old = [r[0] for r in run(newest, (user,))][keep:]
+    guests = run("SELECT docs.id, created FROM docs LEFT JOIN owners ON owners.id = docs.id "
+                 "WHERE owner IS NULL OR owner LIKE ? ORDER BY created DESC", ("guest:%",))
+    old += [i for n, (i, created) in enumerate(guests) if n >= guest_total or created < time.time() - guest_days * 86400]
+    old = list(dict.fromkeys(old))
+    for doc_id in old:
+        delete(doc_id)
+    return old
 
 
 def nearest(doc_id, vector, limit):
@@ -80,9 +114,9 @@ def load(doc_id):
 
 
 def delete(doc_id):
-    run("DELETE FROM docs WHERE id = ?", (doc_id,))
-    for table in ("files", "owners") + (("vectors",) if URL else ()):
-        run(f"DELETE FROM {table} WHERE id = ?", (doc_id,))
+    with transaction() as cur:
+        for table in ("docs", "files", "owners") + (("vectors",) if URL else ()):
+            cur.execute(sql(f"DELETE FROM {table} WHERE id = ?"), (doc_id,))
 
 
 start()

@@ -28,7 +28,8 @@ mark{background:var(--mark);color:var(--on)}
 @media(max-width:900px){body{height:auto}main{grid-template-columns:1fr}section.chat{height:75vh}}
 dialog{border:0;border-radius:14px;padding:14px;background:var(--card);color:var(--ink);max-width:95vw;max-height:92vh}dialog::backdrop{background:#0009}dialog canvas{display:block;max-width:100%;height:auto;margin-top:10px;background:#fff}
 </style></head><body>
-<header><b>Docu<span>Chat</span></b><button id="save" disabled>Export chat</button><button id="account">Log in</button><button id="stats">Stats</button><button id="theme">Dark mode</button></header>
+<header><b>Docu<span>Chat</span></b><button id="save" disabled>Export chat</button><button id="erase" hidden>Delete account</button><button id="account">Log in</button><button id="stats">Stats</button><button id="theme">Dark mode</button></header>
+<div id="warn" role="alert" hidden style="background:#b3261e;color:#fff;padding:8px 20px">Database unavailable: uploads and accounts are temporary and will be lost on restart.</div>
 <main>
 <aside><h2>Your document</h2><label id="drop">Drop a PDF here or click to choose<br><small>Text PDF, up to 5 MB</small><input type="file" id="file" accept="application/pdf"></label>
 <div id="meta" role="status">No document yet.</div>
@@ -45,7 +46,9 @@ const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x)e.t
 const lock=v=>{busy=v;$("file").disabled=v;document.querySelectorAll(".ideas button,#go").forEach(b=>b.disabled=v||!docId)};
 async function call(u,o){const r=await fetch(u,o),d=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:`Request failed (${r.status}). Try again.`);return d}
 async function upload(file){if(!file||busy)return;const f=new FormData();f.append("file",file);lock(true);$("meta").textContent="Reading and indexing…";
-try{const d=await call("/upload",{method:"POST",body:f});$("log").replaceChildren(el("p","hint","Ready. Ask a question or pick one on the left."));$("sources").replaceChildren(el("h2","","Sources"));remember([...known(),[d.doc_id,d.name]]);ready(d.doc_id,`${d.name}: ${d.pages} page(s), ${d.chunks} passage(s)`)}catch(x){$("meta").textContent=x.message}lock(false)}
+try{const {job_id}=await call("/upload?background=1",{method:"POST",body:f});let job;
+do{await new Promise(r=>setTimeout(r,700));job=await call("/jobs/"+job_id);if(job.total)$("meta").replaceChildren(`Indexing ${job.done} of ${job.total} passages `,Object.assign(el("progress"),{max:job.total,value:job.done}))}while(job.state==="working");
+if(job.state==="error")throw Error(job.error);const d=job.result;$("log").replaceChildren(el("p","hint","Ready. Ask a question or pick one on the left."));$("sources").replaceChildren(el("h2","","Sources"));remember([...known(),[d.doc_id,d.name]]);ready(d.doc_id,`${d.name}: ${d.pages} page(s), ${d.chunks} passage(s)`)}catch(x){$("meta").textContent=x.message}lock(false)}
 function show(list,n,question){const words=new Set((question.toLowerCase().match(/\w{4,}/g))||[]);
 $("sources").replaceChildren(el("h2","","Sources"),...list.map((s,i)=>{const c=el("article","src"+(i===n?" on":"")),t=el("div");
 s.text.split(/(\w+)/).forEach(p=>t.append(words.has(p.toLowerCase())?el("mark","",p):p));c.append(el("b","",`[${i+1}] ${s.name?s.name+", ":""}page ${s.page}`),t);c.onclick=()=>c.classList.toggle("on");const v=el("button","","View on page");v.onclick=e=>{e.stopPropagation();openPage(s)};c.append(v);return c}));
@@ -89,11 +92,14 @@ if(turn!==opening)return;const out=$("page");out.width=canvas.width;out.height=c
 $("where").textContent=`Page ${source.page}`+(hits?"":" (could not locate the exact lines)")}
 catch(x){if(turn===opening)$("where").textContent="Could not show the page. "+x.message}}
 $("close").onclick=()=>$("viewer").close();
-call("/me").then(d=>{username=d.name;remember(d.docs);$("account").textContent=username?"Log out "+username:"Log in";listDocs()}).catch(()=>{});
+call("/me").then(d=>{username=d.name;remember(d.docs);$("account").textContent=username?"Log out "+username:"Log in";$("erase").hidden=!username;listDocs()}).catch(()=>{});
 $("account").onclick=async()=>{if(!username){$("login").showModal();return}await call("/logout",{method:"POST"});try{localStorage.removeItem("doc")}catch{}location.reload()};
 document.querySelectorAll("[data-go]").forEach(b=>b.onclick=async()=>{if(!b.dataset.go){$("login").close();return}
 try{await call(b.dataset.go,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:$("user").value,password:$("pass").value})});location.reload()}
 catch(x){$("authmsg").textContent=x.message}});
+call("/health").then(h=>{$("warn").hidden=!h.storage.includes("failed")}).catch(()=>{});
+$("erase").onclick=async()=>{const password=prompt("This deletes your account and all its files. Type your password to confirm.");if(!password)return;
+try{await call("/account",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});try{localStorage.removeItem("doc")}catch{}location.reload()}catch(x){alert(x.message)}};
 $("file").onchange=e=>upload(e.target.files[0]);
 ["dragover","dragleave","drop"].forEach(n=>$("drop").addEventListener(n,e=>{e.preventDefault();$("drop").classList.toggle("over",n==="dragover");if(n==="drop")upload(e.dataTransfer.files[0])}));
 document.querySelectorAll(".ideas button").forEach(b=>b.onclick=()=>ask(b.textContent,"sum" in b.dataset?"/summary":"/ask"));

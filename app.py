@@ -1,4 +1,4 @@
-import base64, io, json, os, re, secrets, time, uuid
+import base64, io, json, os, re, secrets, threading, time, uuid
 from collections import OrderedDict, deque
 
 import chromadb
@@ -28,7 +28,7 @@ app.include_router(auth.router)
 
 @app.exception_handler(Exception)
 def unexpected(request, error):
-    print("Server error:", type(error).__name__, error)
+    record(request.url.path, error)
     return JSONResponse({"detail": f"Server error ({type(error).__name__}). Check the server logs."}, status_code=500)
 db = chromadb.EphemeralClient(settings=Settings(anonymized_telemetry=False))
 docs: "OrderedDict[str, dict]" = OrderedDict()
@@ -36,6 +36,15 @@ usage = {"day": "", "count": 0}
 visitors: dict = {}
 timings: deque = deque(maxlen=200)
 votes = {"up": 0, "down": 0}
+errors: deque = deque(maxlen=20)
+jobs: "OrderedDict[str, dict]" = OrderedDict()
+slot = threading.Semaphore(1)  # one large upload at a time, to protect memory
+
+
+def record(where, error):
+    """Keep recent errors for the owner's /stats page. No document text is stored."""
+    print("Error in", where, type(error).__name__, error)
+    errors.append({"when": time.strftime("%Y-%m-%d %H:%M"), "where": where, "type": type(error).__name__})
 USER_LIMIT = int(os.getenv("USER_LIMIT", "25"))
 _models = {}
 
@@ -156,9 +165,12 @@ def forget(doc_id):
         db.delete_collection(doc_id)
 
 
-def index(chunks):
+def index(chunks, progress=lambda done, total: None):
     doc_id = "d" + uuid.uuid4().hex
-    vectors = [v.tolist() for v in embedder().embed([c["text"] for c in chunks], batch_size=8)]
+    vectors = []
+    for start in range(0, len(chunks), 16):
+        vectors += [v.tolist() for v in embedder().embed([c["text"] for c in chunks[start:start + 16]], batch_size=8)]
+        progress(len(vectors), len(chunks))
     for c in chunks:
         c["id"] = doc_id
     register(doc_id, chunks, vectors)
@@ -267,10 +279,34 @@ def health():
 
 
 @app.post("/upload")
-def upload(request: Request, file: UploadFile = File(...)):
+def upload(request: Request, file: UploadFile = File(...), background: bool = False):
     data = file.file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "PDF is larger than 5 MB. Upload a smaller one.")
+    user, who, name = request.state.user, client(request), file.filename
+    if not background:
+        return process(data, name, user, who)
+    job_id = uuid.uuid4().hex
+    jobs[job_id] = {"state": "working", "done": 0, "total": 0, "owner": user}
+    while len(jobs) > 50:
+        jobs.popitem(last=False)
+    threading.Thread(target=run_job, args=(jobs[job_id], data, name, user, who), daemon=True).start()
+    return {"job_id": job_id}
+
+
+def run_job(job, data, name, user, who):
+    with slot:
+        try:
+            result = process(data, name, user, who, lambda done, total: job.update(done=done, total=total))
+            job.update(state="done", result=result)
+        except HTTPException as error:
+            job.update(state="error", error=error.detail)
+        except Exception as error:
+            record("upload", error)
+            job.update(state="error", error="Could not process this file.")
+
+
+def process(data, name, user, who, progress=lambda done, total: None):
     try:
         pages = [(n, p.extract_text() or "") for n, p in enumerate(PdfReader(io.BytesIO(data)).pages, 1)]
     except Exception:
@@ -279,7 +315,7 @@ def upload(request: Request, file: UploadFile = File(...)):
     if not chunks:  # scanned PDF
         if len(pages) > 10:
             raise HTTPException(413, "Scanned PDFs are limited to 10 pages.")
-        count_request(client(request))
+        count_request(who)
         try:
             chunks = chunk(ocr(data))
         except HTTPException:
@@ -291,11 +327,40 @@ def upload(request: Request, file: UploadFile = File(...)):
     if len(chunks) > MAX_CHUNKS:
         raise HTTPException(413, "Document is too long. Try fewer pages.")
     for c in chunks:
-        c["name"] = file.filename
-    doc_id = index(chunks)
+        c["name"] = name
+    doc_id = index(chunks, progress)
     store.save_file(doc_id, data)
-    auth.claim(doc_id, request.state.user)
-    return {"doc_id": doc_id, "name": file.filename, "pages": len(pages), "chunks": len(chunks)}
+    auth.claim(doc_id, user)
+    for old in store.prune(user):
+        forget(old)
+    return {"doc_id": doc_id, "name": name, "pages": len(pages), "chunks": len(chunks)}
+
+
+@app.get("/jobs/{job_id}")
+def job_status(job_id: str, request: Request):
+    job = jobs.get(job_id)
+    if not job or job["owner"] != request.state.user:
+        raise HTTPException(404, "Upload not found. Try again.")
+    return {k: v for k, v in job.items() if k != "owner"}
+
+
+class Password(BaseModel):
+    password: str = Field(min_length=1, max_length=100)
+
+
+@app.delete("/account")
+def delete_account(body: Password, request: Request, response: Response):
+    user = request.state.user
+    rows = store.run("SELECT salt, hash FROM users WHERE name = ?", (user.removeprefix("user:"),))
+    if not user.startswith("user:") or not rows or not rows[0][1] or not secrets.compare_digest(auth.digest(body.password, rows[0][0]), rows[0][1]):
+        raise HTTPException(401, "Wrong password.")
+    for (doc_id,) in store.run("SELECT id FROM owners WHERE owner = ?", (user,)):
+        forget(doc_id)
+        store.delete(doc_id)
+    # the name stays reserved so old logins can never reach a new person's files
+    store.run("UPDATE users SET salt = '', hash = '' WHERE name = ?", (user[5:],))
+    response.delete_cookie("session")
+    return {"ok": True}
 
 
 @app.post("/ask")
@@ -320,9 +385,7 @@ def summary(body: Doc, request: Request):
     get_doc(body.doc_id)
     count_request(client(request))
     chunks = get_doc(body.doc_id)["chunks"]
-    k = min(6, len(chunks))
-    picked = [chunks[round(i * (len(chunks) - 1) / max(k - 1, 1))] for i in range(k)]
-    return reply("Summarise this document in 5 short bullet points.", picked, time.perf_counter())
+    return reply("Summarise the whole document in at most 8 short bullet points.", chunks, time.perf_counter())
 
 
 def client(request):
@@ -368,7 +431,7 @@ def stats(x_admin_key: str = Header("")):
         raise HTTPException(403, "Stats are for the site owner.")
     ordered = sorted(timings)
     at = lambda q: ordered[max(0, -(-len(ordered) * q // 100) - 1)] if ordered else 0
-    return {"answers": len(ordered), "p50_ms": at(50), "p95_ms": at(95), **votes}
+    return {"answers": len(ordered), "p50_ms": at(50), "p95_ms": at(95), **votes, "errors": list(errors)}
 
 
 def reply(question, passages, started):
@@ -383,7 +446,7 @@ def reply(question, passages, started):
             yield json.dumps({"error": error.detail}) + "\n"
             return
         except Exception as error:
-            print("Gemini error:", repr(error))
+            record("answer", error)
             yield json.dumps({"error": "Could not get an answer. Check the key and server logs."}) + "\n"
             return
         ms = round((time.perf_counter() - started) * 1000)

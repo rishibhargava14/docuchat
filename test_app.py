@@ -63,14 +63,13 @@ def test_unknown_document_is_rejected():
     assert response.status_code == 404
 
 
-def test_summary_reads_across_the_whole_document(monkeypatch):
+def test_summary_reads_the_whole_document(monkeypatch):
     app.docs["d1"] = {"chunks": [{"page": n, "text": f"part {n}"} for n in range(1, 21)]}
     seen = []
     monkeypatch.setattr(app, "generate", lambda q, p: seen.extend(p) or "Summary [1].")
     response = TestClient(app.app).post("/summary", json={"doc_id": "d1"})
     app.docs.pop("d1")
-    assert response.status_code == 200
-    assert len(seen) == 6 and seen[0]["page"] == 1 and seen[-1]["page"] == 20
+    assert response.status_code == 200 and len(seen) == 20
 
 
 def test_chunks_keep_sentences_whole():
@@ -121,11 +120,11 @@ def test_citation_check_counts_cited_points():
 
 def test_stats_report_latency_and_feedback(monkeypatch):
     monkeypatch.setenv("ADMIN_KEY", "secret")
-    app.timings.clear(); app.votes.update(up=0, down=0)
+    app.errors.clear(); app.timings.clear(); app.votes.update(up=0, down=0)
     app.timings.extend([100, 200, 900])
     client = TestClient(app.app)
     assert client.post("/feedback", json={"helpful": True}).status_code == 200
-    assert client.get("/stats", headers={"x-admin-key": "secret"}).json() == {"answers": 3, "p50_ms": 200, "p95_ms": 900, "up": 1, "down": 0}
+    assert client.get("/stats", headers={"x-admin-key": "secret"}).json() == {"answers": 3, "p50_ms": 200, "p95_ms": 900, "up": 1, "down": 0, "errors": []}
 
 
 def test_stats_are_private(monkeypatch):
@@ -259,3 +258,60 @@ def test_exact_name_in_question_is_never_ranked_out(monkeypatch):
 def test_page_title_is_kept_above_sub_headings():
     parts = app.chunk([(1, "Upper Valley Branch\nOverview\nStaff number 96.")])
     assert parts[0]["text"] == "Upper Valley Branch, Overview: Staff number 96."
+
+
+def put(doc_id, owner):
+    import store
+    store.save(doc_id, [{"text": "x"}], [[0.0] * 384])
+    store.run("INSERT INTO owners VALUES (?, ?)", (doc_id, owner))
+
+
+def test_one_persons_uploads_never_delete_anothers():
+    import store, uuid
+    mine, other = "user:" + uuid.uuid4().hex, "user:" + uuid.uuid4().hex
+    first = uuid.uuid4().hex
+    put(first, mine)
+    ids = [uuid.uuid4().hex for _ in range(12)]
+    for i in ids:
+        put(i, other)
+    removed = store.prune(other)
+    assert store.load(first) and removed and set(removed) <= set(ids)
+    assert sum(store.load(i) is not None for i in ids) == 10
+
+
+def test_saving_a_large_document_uses_one_connection(monkeypatch):
+    import store, uuid
+    opened, real = [], store.connect
+    monkeypatch.setattr(store, "connect", lambda: opened.append(1) or real())
+    store.save(uuid.uuid4().hex, [{"text": "x"}] * 300, [[0.0] * 384] * 300)
+    assert len(opened) == 1
+
+
+def test_background_upload_reports_progress(fake_embed):
+    import time
+    owner, stranger = TestClient(app.app), TestClient(app.app)
+    job = owner.post("/upload?background=1", files={"file": ("p.pdf", pdf_bytes())}).json()["job_id"]
+    for _ in range(100):
+        state = owner.get(f"/jobs/{job}").json()
+        if state["state"] != "working":
+            break
+        time.sleep(0.05)
+    assert state["state"] == "done" and state["done"] == state["total"] and state["result"]["doc_id"]
+    assert stranger.get(f"/jobs/{job}").status_code == 404
+
+
+def test_deleting_an_account_removes_its_files(fake_embed):
+    import store, uuid
+    client, name = TestClient(app.app), "u" + uuid.uuid4().hex[:10]
+    account = {"name": name, "password": "longpassword"}
+    client.post("/register", json=account)
+    doc_id = client.post("/upload", files={"file": ("p.pdf", pdf_bytes())}).json()["doc_id"]
+    assert client.request("DELETE", "/account", json={"password": "wrong-password"}).status_code == 401
+    assert client.request("DELETE", "/account", json={"password": "longpassword"}).status_code == 200
+    assert store.load(doc_id) is None and store.load_file(doc_id) is None
+    assert client.post("/login", json=account).status_code == 401
+
+
+def test_quality_gate():
+    import answers
+    assert answers.passed(10, 12, 0.8) and not answers.passed(9, 12, 0.8)
