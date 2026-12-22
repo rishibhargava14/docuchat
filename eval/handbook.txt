@@ -1,0 +1,50 @@
+Annual leave: the rule is 18 days.
+Sick leave: the rule is 8 days.
+Maternity leave: the rule is 26 weeks.
+Paternity leave: the rule is 10 days.
+Notice period: the rule is 60 days.
+Probation: the rule is 6 months.
+Salary date: the rule is last working day.
+Expense claims: the rule is within 30 days.
+Travel booking: the rule is 14 days ahead.
+Hotel limit: the rule is 4000 rupees per night.
+Meal allowance: the rule is 600 rupees.
+Office hours: the rule is 9:30 to 6:30.
+Remote work: the rule is 2 days a week.
+Laptop refresh: the rule is every 4 years.
+Password length: the rule is 12 characters.
+Password change: the rule is every 180 days.
+Screen lock: the rule is 5 minutes.
+Lost device: the rule is within 1 hour.
+VPN: the rule is required on public Wi-Fi.
+Visitor badges: the rule is red badge.
+Parking: the rule is basement level 2.
+Cafeteria: the rule is closes at 4 pm.
+Gym benefit: the rule is 1500 rupees a month.
+Insurance cover: the rule is 5 lakh rupees.
+Referral bonus: the rule is 25000 rupees.
+Learning budget: the rule is 20000 rupees a year.
+Appraisal: the rule is every April.
+Promotion: the rule is 18 months.
+Overtime: the rule is 1.5 times.
+Night shift: the rule is 300 rupees extra.
+Public holidays: the rule is 12 days.
+Carry forward: the rule is 9 days.
+Code review: the rule is 2 approvals.
+Deployments: the rule is not on Fridays.
+Backups: the rule is every night at 1 am.
+Incident reply: the rule is 15 minutes.
+On-call pay: the rule is 2000 rupees per week.
+Data retention: the rule is 7 years.
+Email signature: the rule is job title.
+Dress code: the rule is casual except client days.
+Smoking: the rule is only in the courtyard.
+Fire drill: the rule is twice a year.
+Assembly point: the rule is front gate.
+First aid: the rule is reception desk.
+Gifts: the rule is under 1000 rupees.
+Moonlighting: the rule is written approval.
+Social media: the rule is no client names.
+Exit interview: the rule is final week.
+Full settlement: the rule is 45 days.
+Library: the rule is 3 books.

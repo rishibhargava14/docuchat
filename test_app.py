@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 from fastapi import HTTPException
@@ -8,35 +10,46 @@ import app
 PASSAGES = [{"page": 2, "text": "Refunds take 14 days."}]
 
 
-def fake_post(status, body, seen):
-    def post(url, **kwargs):
-        seen.update(url=url, **kwargs)
-        return httpx.Response(status, json=body, request=httpx.Request("POST", url))
-    return post
+class Stream:
+    def __init__(self, status, lines):
+        self.status_code, self.lines = status, lines
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def raise_for_status(self): pass
+    def iter_lines(self): return iter(self.lines)
 
 
-def test_generate_asks_gemini_and_returns_answer(monkeypatch):
+def fake(status, lines=(), seen=None):
+    def stream(method, url, **kw):
+        (seen if seen is not None else {}).update(url=url, **kw)
+        return Stream(status, list(lines))
+    return stream
+
+
+def event(text):
+    return "data: " + json.dumps({"candidates": [{"content": {"parts": [{"text": text}]}}]})
+
+
+def test_generate_streams_pieces(monkeypatch):
     seen = {}
-    body = {"candidates": [{"content": {"parts": [{"text": "14 days [1]."}]}}]}
     monkeypatch.setenv("GEMINI_API_KEY", "k")
-    monkeypatch.setattr(app.httpx, "post", fake_post(200, body, seen))
-    assert app.generate("How long?", PASSAGES) == "14 days [1]."
-    assert "gemini" in seen["url"] and seen["headers"]["x-goog-api-key"] == "k"
-    assert "Refunds take 14 days." in str(seen["json"])
+    monkeypatch.setattr(app.httpx, "stream", fake(200, [event("14 "), "", event("days [1].")], seen))
+    assert list(app.generate("How long?", PASSAGES)) == ["14 ", "days [1]."]
+    assert "streamGenerateContent" in seen["url"] and seen["headers"]["x-goog-api-key"] == "k"
 
 
 def test_generate_reports_free_limit(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "k")
-    monkeypatch.setattr(app.httpx, "post", fake_post(429, {}, {}))
+    monkeypatch.setattr(app.httpx, "stream", fake(429))
     with pytest.raises(HTTPException) as error:
-        app.generate("How long?", PASSAGES)
+        list(app.generate("How long?", PASSAGES))
     assert error.value.status_code == 429
 
 
 def test_generate_reports_missing_key(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with pytest.raises(HTTPException) as error:
-        app.generate("How long?", PASSAGES)
+        list(app.generate("How long?", PASSAGES))
     assert "GEMINI_API_KEY" in error.value.detail
 
 
@@ -48,3 +61,67 @@ def test_bad_pdf_is_rejected():
 def test_unknown_document_is_rejected():
     response = TestClient(app.app).post("/ask", json={"doc_id": "gone", "question": "hello"})
     assert response.status_code == 404
+
+
+def test_summary_reads_across_the_whole_document(monkeypatch):
+    app.docs["d1"] = {"chunks": [{"page": n, "text": f"part {n}"} for n in range(1, 21)]}
+    seen = []
+    monkeypatch.setattr(app, "generate", lambda q, p: seen.extend(p) or "Summary [1].")
+    response = TestClient(app.app).post("/summary", json={"doc_id": "d1"})
+    app.docs.pop("d1")
+    assert response.status_code == 200
+    assert len(seen) == 6 and seen[0]["page"] == 1 and seen[-1]["page"] == 20
+
+
+def test_chunks_keep_sentences_whole():
+    text = "One two three four. Five six seven eight. Nine ten eleven."
+    parts = [c["text"] for c in app.chunk([(1, text)], size=10, overlap=0)]
+    assert parts == ["One two three four. Five six seven eight.", "Nine ten eleven."]
+
+
+def test_follow_up_uses_previous_question(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(app, "retrieve", lambda d, q: seen.update(search=q) or PASSAGES)
+    monkeypatch.setattr(app, "generate", lambda q, p: seen.update(prompt=q) or "ok")
+    app.docs["d2"] = {}
+    response = TestClient(app.app).post("/ask", json={"doc_id": "d2", "question": "And the second?", "previous": "List the roles", "previous_answer": "Intern and developer"})
+    app.docs.pop("d2")
+    assert "List the roles" in seen["search"] and "List the roles" in seen["prompt"]
+    assert "Intern and developer" in seen["prompt"]
+    assert "ms" in json.loads(response.text.splitlines()[-1])
+
+
+def test_one_visitor_cannot_use_the_whole_limit(monkeypatch):
+    monkeypatch.setattr(app, "USER_LIMIT", 2)
+    app.visitors.clear()
+    app.count_request("a"); app.count_request("a")
+    with pytest.raises(HTTPException):
+        app.count_request("a")
+    app.count_request("b")
+
+
+def test_document_survives_a_restart_and_can_be_deleted(monkeypatch):
+    class F:
+        def embed(self, texts, **kw):
+            import numpy
+            return [numpy.ones(4) for _ in texts]
+    monkeypatch.setitem(app._models, "e", F())
+    doc_id = app.index([{"page": 1, "text": "kept text"}])
+    app.forget(doc_id)  # what a restart does to memory
+    assert app.get_doc(doc_id)["chunks"][0]["text"] == "kept text"
+    assert TestClient(app.app).delete(f"/doc/{doc_id}").status_code == 200
+    with pytest.raises(HTTPException):
+        app.get_doc(doc_id)
+
+
+def test_citation_check_counts_cited_points():
+    answer = "Roles:\n* Intern [1].\n* Developer.\n* Lead [9]."
+    assert app.citation_check(answer, 2) == {"cited": 1, "points": 3}
+
+
+def test_stats_report_latency_and_feedback():
+    app.timings.clear(); app.votes.update(up=0, down=0)
+    app.timings.extend([100, 200, 900])
+    client = TestClient(app.app)
+    assert client.post("/feedback", json={"helpful": True}).status_code == 200
+    assert client.get("/stats").json() == {"answers": 3, "p50_ms": 200, "p95_ms": 900, "up": 1, "down": 0}

@@ -1,42 +1,77 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DocuChat</title>
-<link href="https://fonts.googleapis.com/css2?family=Literata:wght@400;700&family=Karla:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Source+Serif+4:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{--paper:#fbfcfe;--desk:#dfe6ee;--ink:#17233b;--pen:#2447b5;--mark:#ffe45c}
-*{box-sizing:border-box}body{margin:0;background:var(--desk);color:var(--ink);font:16px/1.55 Karla,sans-serif}
-main{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px;height:100vh}
-section{background:var(--paper);padding:24px;overflow:auto;border-radius:3px}
-#sheet{font-family:Literata,serif;border-left:3px double #e59a9a}
-h1{font-family:Literata,serif;margin:0 0 4px}
-.src{padding:8px 0;border-bottom:1px solid var(--desk)}.src.on{background:var(--mark)}
-button{font:700 15px Karla,sans-serif;background:var(--pen);color:#fff;border:0;border-radius:3px;padding:9px 16px;cursor:pointer}
-button.cite{background:var(--mark);color:var(--ink);padding:0 6px;margin:0 2px}
-button:disabled{opacity:.5}input[type=text]{flex:1;padding:9px;font:inherit;border:1px solid var(--ink);border-radius:3px;min-width:0}
-form{display:flex;gap:8px;margin:12px 0}.q{font-weight:700;margin-top:18px}.a{white-space:pre-wrap}
-:focus-visible{outline:3px solid var(--pen);outline-offset:2px}
-@media(max-width:760px){main{grid-template-columns:1fr;height:auto}}
-</style></head><body><main>
-<section><h1>DocuChat</h1><div>Ask a PDF a question. Click a number to see the passage.</div>
-<form id="up"><input type="file" id="file" accept="application/pdf" required><button>Upload</button></form>
-<div id="status" role="status">Upload a text PDF, up to 5 MB.</div>
-<div id="chat" aria-live="polite"></div>
-<form id="ask"><input type="text" id="q" placeholder="What does it say about…" aria-label="Question" minlength="2" maxlength="500" required><button id="go" disabled>Ask</button></form></section>
-<section id="sheet" aria-label="Source passages">Source passages appear here.</section></main>
+:root{--bg:#eef0fb;--card:#fff;--ink:#181a3a;--soft:#5d6185;--line:#dcdff2;--brand:#4638d6;--mark:#d9ff57;--on:#181a3a}
+.dark{--bg:#10112a;--card:#1a1c3d;--ink:#eef0ff;--soft:#a5a9d0;--line:#2e3160;--brand:#8b7dff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 'Bricolage Grotesque',system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:10px;padding:12px 20px;background:var(--brand);color:#fff}
+header b{font-size:22px;font-weight:800;margin-right:auto}header b span{background:var(--mark);color:var(--on);padding:0 6px;border-radius:4px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:99px;padding:7px 15px}
+button:hover{border-color:var(--brand)}button:disabled{opacity:.45;cursor:default}button.main{background:var(--brand);color:#fff;border-color:var(--brand)}
+main{flex:1;min-height:0;display:grid;grid-template-columns:260px 1fr 380px;gap:14px;padding:14px}
+aside,section{background:var(--card);border-radius:16px;padding:18px;overflow:auto;min-height:0}
+h2{font-size:15px;margin:0 0 10px}
+#drop{display:block;border:2px dashed var(--brand);border-radius:14px;padding:26px 12px;text-align:center;cursor:pointer}
+#drop.over{background:var(--mark);color:var(--on)}#file{position:absolute;opacity:0;width:1px}#drop:focus-within{outline:3px solid var(--brand)}
+#meta,.hint{color:var(--soft);margin:12px 0}
+.ideas button{display:block;width:100%;text-align:left;border-radius:12px;margin-bottom:8px}
+section.chat{display:flex;flex-direction:column;overflow:hidden}#log{flex:1;overflow:auto}
+.q{margin:14px 0 8px auto;background:var(--brand);color:#fff;padding:9px 14px;border-radius:16px 16px 4px 16px;width:fit-content;max-width:80%}
+.a{font-family:'Source Serif 4',Georgia,serif;font-size:16px}.a p{margin:6px 0}.a .li{padding-left:18px;position:relative}.a .li:before{content:"•";position:absolute;left:4px;color:var(--brand)}
+.cite{padding:0 7px;margin:0 2px;background:var(--mark);color:var(--on);border:0;font-size:12px}
+form{display:flex;gap:8px;margin-top:10px}#q{flex:1;min-width:0;font:inherit;padding:10px 16px;border-radius:99px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.src{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;font:14px/1.6 'Source Serif 4',Georgia,serif}
+.src.on{border-color:var(--brand);box-shadow:0 0 0 2px var(--brand)}.src b{display:block}
+.src div{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}.src.on div{display:block}
+mark{background:var(--mark);color:var(--on)}
+@media(max-width:900px){body{height:auto}main{grid-template-columns:1fr}section.chat{height:75vh}}
+</style></head><body>
+<header><b>Docu<span>Chat</span></b><button id="save" disabled>Export chat</button><button id="stats">Stats</button><button id="theme">Dark mode</button></header>
+<main>
+<aside><h2>Your document</h2><label id="drop">Drop a PDF here or click to choose<br><small>Text PDF, up to 5 MB</small><input type="file" id="file" accept="application/pdf"></label>
+<div id="meta" role="status">No document yet.</div>
+<button id="del" hidden>Delete document</button><div id="panel" class="hint" hidden></div><h2>Try asking</h2><div class="ideas"><button data-sum disabled>Summarise this document</button><button disabled>What are the key points?</button><button disabled>What dates are mentioned?</button><button disabled>What skills or requirements are listed?</button></div></aside>
+<section class="chat" aria-label="Chat"><div id="log" aria-live="polite"><p class="hint">Upload a PDF, then ask. Every answer links to the passage it came from.</p></div>
+<form id="ask"><input id="q" aria-label="Question" placeholder="Ask about your document" minlength="2" maxlength="500" required><button class="main" id="go" disabled>Ask</button></form></section>
+<aside id="sources" aria-label="Sources"><h2>Sources</h2><p class="hint">Passages used in an answer appear here.</p></aside>
+</main>
 <script>
-const $=id=>document.getElementById(id);let docId;
-const el=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls;e.textContent=text||"";return e};
-async function call(url,options){const r=await fetch(url,options);const d=await r.json().catch(()=>({}));
-if(!r.ok)throw new Error(typeof d.detail==="string"?d.detail:"Request failed. Try again.");return d}
-$("up").onsubmit=async e=>{e.preventDefault();const f=new FormData();f.append("file",$("file").files[0]);
-$("status").textContent="Reading and indexing…";$("go").disabled=true;
-try{const d=await call("/upload",{method:"POST",body:f});docId=d.doc_id;$("chat").replaceChildren();$("sheet").textContent="Source passages appear here.";
-$("status").textContent=`${d.name}: ${d.pages} pages indexed.`;$("go").disabled=false}catch(x){$("status").textContent=x.message}};
-function show(sources,n){$("sheet").replaceChildren(...sources.map((s,i)=>{const d=el("div","src"+(i===n?" on":""));
-d.append(el("b","",`[${i+1}] Page ${s.page}`),el("div","",s.text));return d}));$("sheet").children[n]?.scrollIntoView({block:"nearest"})}
-$("ask").onsubmit=async e=>{e.preventDefault();const question=$("q").value;$("go").disabled=true;
-const answer=el("div","a","Searching the document…");$("chat").append(el("div","q",question),answer);
-try{const d=await call("/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({doc_id:docId,question})});
-answer.replaceChildren(...d.answer.split(/(\[\d+\])/).map(part=>{const m=part.match(/^\[(\d+)\]$/);
-if(!m||!d.sources[m[1]-1])return document.createTextNode(part);const b=el("button","cite",m[1]);b.onclick=()=>show(d.sources,m[1]-1);return b}));
-show(d.sources,0);$("q").value=""}catch(x){answer.textContent=x.message}$("go").disabled=false};
+const $=i=>document.getElementById(i);let docId,busy=false,history=[];
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;return e};
+const lock=v=>{busy=v;$("file").disabled=v;document.querySelectorAll(".ideas button,#go").forEach(b=>b.disabled=v||!docId)};
+async function call(u,o){const r=await fetch(u,o),d=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Request failed. Try again.");return d}
+async function upload(file){if(!file||busy)return;const f=new FormData();f.append("file",file);lock(true);$("meta").textContent="Reading and indexing…";
+try{const d=await call("/upload",{method:"POST",body:f});$("log").replaceChildren(el("p","hint","Ready. Ask a question or pick one on the left."));$("sources").replaceChildren(el("h2","","Sources"));ready(d.doc_id,`${d.name}: ${d.pages} page(s), ${d.chunks} passage(s)`)}catch(x){$("meta").textContent=x.message}lock(false)}
+function show(list,n,question){const words=new Set((question.toLowerCase().match(/\w{4,}/g))||[]);
+$("sources").replaceChildren(el("h2","","Sources"),...list.map((s,i)=>{const c=el("article","src"+(i===n?" on":"")),t=el("div");
+s.text.split(/(\w+)/).forEach(p=>t.append(words.has(p.toLowerCase())?el("mark","",p):p));c.append(el("b","",`[${i+1}] Page ${s.page}`),t);c.onclick=()=>c.classList.toggle("on");return c}));
+$("sources").querySelectorAll(".src")[n]?.scrollIntoView({block:"nearest"})}
+function render(box,d,question){box.replaceChildren();d.answer.split("\n").filter(l=>l.trim()).forEach(line=>{const li=/^\s*[*-]\s+/.test(line),p=el("p",li?"li":"");
+line.replace(/^\s*[*-]\s+/,"").split(/(\*\*[^*]+\*\*|\[\d+(?:\s*,\s*\d+)*\])/).forEach(part=>{
+if(/^\*\*/.test(part))p.append(el("strong","",part.slice(2,-2)));
+else if(/^\[\d/.test(part))part.match(/\d+/g).forEach(n=>{if(!d.sources[n-1])return;const b=el("button","cite",n);b.onclick=()=>show(d.sources,n-1,question);p.append(b)});
+else p.append(part)});box.append(p)});
+const copy=el("button","","Copy answer");copy.onclick=()=>navigator.clipboard.writeText(d.answer).then(()=>copy.textContent="Copied");box.append(copy)}
+let previous="",previousAnswer="";
+async function ask(question,path){if(busy||!docId)return;lock(true);const box=el("div","a","Searching the document…");$("log").append(el("div","q",question),box);
+try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({doc_id:docId,question,previous,previous_answer:previousAnswer.slice(0,4000)})});
+if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(typeof d.detail==="string"?d.detail:"Request failed. Try again.")}
+const d={answer:"",sources:[]},reader=r.body.getReader(),dec=new TextDecoder();let buf="",ms;
+for(;;){const{value,done}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});const lines=buf.split("\n");buf=lines.pop();
+for(const line of lines){const m=JSON.parse(line);if(m.error)throw Error(m.error);if(m.sources){d.sources=m.sources;show(d.sources,0,question)}if(m.text){d.answer+=m.text;box.textContent=d.answer;$("log").scrollTop=$("log").scrollHeight}if(m.ms!==undefined){ms=m.ms;d.check=m}}}
+if(ms===undefined)throw Error("The answer was cut off. Ask again.");
+render(box,d,question);box.append(el("small","hint",` ${(ms/1000).toFixed(1)} s · ${d.sources.length} passages · ${d.check.cited} of ${d.check.points} points cited`));
+["👍 Helpful","👎 Not helpful"].forEach((label,i)=>{const b=el("button","vote",label);b.onclick=async()=>{try{await call("/feedback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({helpful:!i})});box.querySelectorAll(".vote").forEach(v=>v.disabled=true);b.textContent="Saved"}catch(x){b.textContent=x.message}};box.append(b)});if(path==="/ask"){previous=question;previousAnswer=d.answer}
+history.push(`## ${question}\n\n${d.answer}`);$("save").disabled=false}catch(x){box.textContent=x.message}lock(false);$("log").scrollTop=$("log").scrollHeight}
+function ready(id,name){docId=id;previous=previousAnswer="";history=[];$("save").disabled=true;$("meta").textContent=name;$("del").hidden=!id;try{id?localStorage.setItem("doc",JSON.stringify([id,name])):localStorage.removeItem("doc")}catch{}lock(false)}
+$("del").onclick=async()=>{if(busy)return;try{await call("/doc/"+docId,{method:"DELETE"});ready(undefined,"Document deleted.");$("log").replaceChildren();$("sources").replaceChildren(el("h2","","Sources"))}catch(x){$("meta").textContent=x.message}};
+try{const saved=JSON.parse(localStorage.getItem("doc"));if(saved)ready(...saved)}catch{}
+$("file").onchange=e=>upload(e.target.files[0]);
+["dragover","dragleave","drop"].forEach(n=>$("drop").addEventListener(n,e=>{e.preventDefault();$("drop").classList.toggle("over",n==="dragover");if(n==="drop")upload(e.dataTransfer.files[0])}));
+document.querySelectorAll(".ideas button").forEach(b=>b.onclick=()=>ask(b.textContent,"sum" in b.dataset?"/summary":"/ask"));
+$("ask").onsubmit=e=>{e.preventDefault();ask($("q").value,"/ask");$("q").value=""};
+$("stats").onclick=async()=>{const p=$("panel");if(!p.hidden){p.hidden=true;return}try{const s=await call("/stats");p.textContent=`${s.answers} answers · median ${s.p50_ms} ms · p95 ${s.p95_ms} ms · ${s.up} 👍 ${s.down} 👎`}catch(x){p.textContent=x.message}p.hidden=false};
+$("theme").onclick=()=>$("theme").textContent=document.documentElement.classList.toggle("dark")?"Light mode":"Dark mode";
+$("save").onclick=()=>{const a=el("a");a.href=URL.createObjectURL(new Blob([history.join("\n\n")],{type:"text/markdown"}));a.download="docuchat.md";a.click()};
 </script></body></html>
