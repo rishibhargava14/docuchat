@@ -1,13 +1,22 @@
 """Documents saved in Postgres when DATABASE_URL is set, else in a local SQLite file."""
 import json, os, sqlite3, time
 
-URL = os.getenv("DATABASE_URL")
+
+
+def clean(url):
+    """Accept what database dashboards hand out: quotes, or a whole `psql '...'` command."""
+    url = (url or "").strip().removeprefix("psql").strip().strip("'\"")
+    return url or None
+
+
+URL = clean(os.getenv("DATABASE_URL"))
+status = "sqlite"
 
 
 def run(sql, args=()):
     if URL:
         import psycopg
-        db, sql = psycopg.connect(URL), sql.replace("?", "%s")
+        db, sql = psycopg.connect(URL, connect_timeout=10), sql.replace("?", "%s")
     else:
         db = sqlite3.connect(os.getenv("DB_PATH", "docuchat.db"))
     try:
@@ -24,6 +33,21 @@ def run(sql, args=()):
             return cur.fetchall() if cur.description else []
     finally:
         db.close()
+
+
+def start():
+    """Check the database once. If it is broken, keep the site working on SQLite."""
+    global URL, status
+    status = "sqlite"
+    if not URL:
+        return
+    try:
+        run("SELECT 1")
+        status = "postgres"
+    except Exception as error:
+        print(f"DATABASE_URL failed, using SQLite instead: {type(error).__name__}: {str(error).replace(URL, '<url>')}")
+        status = f"sqlite (database failed: {type(error).__name__})"
+        URL = None
 
 
 def save(doc_id, chunks, vectors, keep=20):
@@ -59,3 +83,6 @@ def delete(doc_id):
     run("DELETE FROM docs WHERE id = ?", (doc_id,))
     for table in ("files", "owners") + (("vectors",) if URL else ()):
         run(f"DELETE FROM {table} WHERE id = ?", (doc_id,))
+
+
+start()

@@ -5,7 +5,7 @@ import chromadb
 import httpx
 from chromadb.config import Settings
 from fastapi import FastAPI, File, HTTPException, UploadFile, Request, Header
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastembed import TextEmbedding
 from fastembed.rerank.cross_encoder import TextCrossEncoder
 from pydantic import BaseModel, Field
@@ -24,6 +24,12 @@ MAX_BYTES, MAX_CHUNKS, MAX_DOCS = 5 * 1024 * 1024, 300, 5
 app = FastAPI(title="DocuChat")
 app.middleware("http")(auth.identify)
 app.include_router(auth.router)
+
+
+@app.exception_handler(Exception)
+def unexpected(request, error):
+    print("Server error:", type(error).__name__, error)
+    return JSONResponse({"detail": f"Server error ({type(error).__name__}). Check the server logs."}, status_code=500)
 db = chromadb.EphemeralClient(settings=Settings(anonymized_telemetry=False))
 docs: "OrderedDict[str, dict]" = OrderedDict()
 usage = {"day": "", "count": 0}
@@ -237,7 +243,7 @@ def home():
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "storage": store.status}
 
 
 @app.post("/upload")

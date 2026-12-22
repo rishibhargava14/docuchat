@@ -224,3 +224,20 @@ def test_account_keeps_documents_across_devices(fake_embed):
     assert phone.post("/login", json={"name": name, "password": "wrong-password"}).status_code == 401
     assert phone.post("/login", json={"name": name, "password": "longpassword"}).status_code == 200
     assert [doc_id, "p.pdf"] in phone.get("/me").json()["docs"]
+
+
+@pytest.mark.parametrize("pasted", [
+    "psql 'postgresql://u:p@host/db?sslmode=require'", ' "postgresql://u:p@host/db?sslmode=require" '])
+def test_pasted_database_url_is_cleaned(pasted):
+    import store
+    assert store.clean(pasted) == "postgresql://u:p@host/db?sslmode=require"
+
+
+def test_broken_database_falls_back_to_sqlite(monkeypatch):
+    import store
+    monkeypatch.setattr(store, "URL", "postgresql://u:wrong@localhost:1/db")
+    monkeypatch.setattr(store, "status", "")
+    store.start()
+    assert store.URL is None and "database failed" in store.status
+    assert store.run("SELECT 1") == [(1,)]
+    assert "database failed" in TestClient(app.app).get("/health").json()["storage"]
