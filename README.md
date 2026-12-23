@@ -1,30 +1,35 @@
 # DocuChat
-Ask questions about a PDF and get cited answers.
+Ask questions about PDFs and get answers with citations you can check on the page.
 
-**Pipeline:** PDF → page-aware chunks → BM25 + vector search (ChromaDB) → rank fusion → cross-encoder re-ranking → Gemini.
+**Live demo:** https://docuchat-geyy.onrender.com (free hosting: the first load can take a minute). Click **Try a sample PDF**.
+
+## What it does
+- Hybrid search (BM25 + vectors), rank fusion, cross-encoder re-ranking, Gemini answers
+- Click a citation to see the passage highlighted on the PDF page
+- Search across up to 4 documents; scanned PDFs are transcribed by Gemini (10 pages)
+- Accounts, private workspaces, account deletion, rate limits
+- Postgres with pgvector, or SQLite when no database is set
 
 ## Run
     pip install -r requirements.txt
     export GEMINI_API_KEY=your-key
     uvicorn app:app --reload
 
-`python eval.py` checks retrieval. Deploy on Render with `render.yaml`.
+| Variable | Purpose |
+|---|---|
+| `GEMINI_API_KEY` | Required |
+| `DATABASE_URL` | Postgres; without it data is lost on redeploy |
+| `SECRET_KEY` | Keeps logins valid across restarts |
+| `ADMIN_KEY` | Unlocks stats (open the site with `?admin`) |
 
-## Settings
-`GEMINI_MODEL`, `DAILY_LIMIT` (default 100), `RERANK=0` to save memory.
+## Quality
+`pip install pytest reportlab && pytest` runs the tests. `answers.py` checks real Gemini answers.
+Retrieval results on a synthetic 50-question set (filled by the **evaluate** workflow):
 
-## Limits
-Text PDFs only, up to 5 MB. Documents are held in memory and lost on restart.
-
-Tests: `pip install pytest && pytest`
-
-## Compare search methods
-`python compare.py file.pdf questions.json` (see `questions.example.json`).
-
-## Retrieval results
-Synthetic 50-question set in `eval/`. Run the **evaluate** workflow to fill this in.
 <!-- results -->
+_Not measured yet._
 <!-- /results -->
 
-## Storage
-Set `DATABASE_URL` (Postgres) to keep documents across redeploys. Do not upload private files to a public demo.
+## Known limits
+Tables are not parsed. No password reset. Upload progress and error history are lost on restart.
+Gemini's free tier may use prompts for training, so do not upload private files.

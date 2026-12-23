@@ -8,7 +8,12 @@ import store
 
 SECRET = (os.getenv("SECRET_KEY") or secrets.token_hex(32)).encode()
 router = APIRouter()
-attempts: dict = {}
+
+
+def limit(action, request, most, window):
+    who = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "local")
+    if store.hit(f"{action}:{who}", window) > most:
+        raise HTTPException(429, "Too many attempts. Try again later.")
 
 
 def sign(user):
@@ -61,6 +66,7 @@ def sign_in(user, request, response):
 
 @router.post("/register")
 def register(body: Account, request: Request, response: Response):
+    limit("register", request, 5, 3600)
     if store.run("SELECT name FROM users WHERE name = ?", (body.name.lower(),)):
         raise HTTPException(409, "That name is taken.")
     salt = secrets.token_hex(16)
@@ -70,14 +76,10 @@ def register(body: Account, request: Request, response: Response):
 
 @router.post("/login")
 def login(body: Account, request: Request, response: Response):
-    who = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "local")
-    attempts[who] = attempts.get(who, 0) + 1
-    if attempts[who] > 20:
-        raise HTTPException(429, "Too many attempts. Try later.")
+    limit("login", request, 10, 900)
     rows = store.run("SELECT salt, hash FROM users WHERE name = ?", (body.name.lower(),))
     if not rows or not hmac.compare_digest(digest(body.password, rows[0][0]), rows[0][1]):
         raise HTTPException(401, "Wrong name or password.")
-    attempts.pop(who)
     return sign_in("user:" + body.name.lower(), request, response)
 
 

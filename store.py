@@ -18,7 +18,8 @@ ready = set()
 SCHEMA = ["CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, data TEXT, created DOUBLE PRECISION)",
           "CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, data BYTEA)",
           "CREATE TABLE IF NOT EXISTS owners (id TEXT PRIMARY KEY, owner TEXT)",
-          "CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, salt TEXT, hash TEXT)"]
+          "CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, salt TEXT, hash TEXT)",
+          "CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER)"]
 VECTORS = ["CREATE EXTENSION IF NOT EXISTS vector",
            "CREATE TABLE IF NOT EXISTS vectors (id TEXT, n INTEGER, embedding vector(384), PRIMARY KEY (id, n))"]
 
@@ -70,6 +71,12 @@ def start():
         print(f"DATABASE_URL failed, using SQLite instead: {type(error).__name__}: {str(error).replace(URL, '<url>')}")
         status = f"sqlite (database failed: {type(error).__name__})"
         URL = None
+
+
+def hit(key, window):
+    """Count one event in the current time window. Survives restarts and expires by itself."""
+    slot = f"{key}@{int(time.time() // window)}"
+    return run("INSERT INTO counters VALUES (?, 1) ON CONFLICT (k) DO UPDATE SET n = counters.n + 1 RETURNING n", (slot,))[0][0]
 
 
 def save(doc_id, chunks, vectors):

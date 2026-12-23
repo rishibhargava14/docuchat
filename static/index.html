@@ -27,12 +27,13 @@ form{display:flex;gap:8px;margin-top:10px}#q{flex:1;min-width:0;font:inherit;pad
 mark{background:var(--mark);color:var(--on)}
 @media(max-width:900px){body{height:auto}main{grid-template-columns:1fr}section.chat{height:75vh}}
 dialog{border:0;border-radius:14px;padding:14px;background:var(--card);color:var(--ink);max-width:95vw;max-height:92vh}dialog::backdrop{background:#0009}dialog canvas{display:block;max-width:100%;height:auto;margin-top:10px;background:#fff}
+button.small{padding:3px 10px;margin:2px}header{flex-wrap:wrap}#sample{display:block;margin-top:10px;width:100%}
 </style></head><body>
-<header><b>Docu<span>Chat</span></b><button id="save" disabled>Export chat</button><button id="erase" hidden>Delete account</button><button id="account">Log in</button><button id="stats">Stats</button><button id="theme">Dark mode</button></header>
+<header><b>Docu<span>Chat</span></b><button id="save" disabled>Export chat</button><button id="erase" hidden>Delete account</button><button id="account">Log in</button><button id="stats" hidden>Stats</button><button id="theme">Dark mode</button></header>
 <div id="warn" role="alert" hidden style="background:#b3261e;color:#fff;padding:8px 20px">Database unavailable: uploads and accounts are temporary and will be lost on restart.</div>
 <main>
 <aside><h2>Your document</h2><label id="drop">Drop a PDF here or click to choose<br><small>Text PDF, up to 5 MB</small><input type="file" id="file" accept="application/pdf"></label>
-<div id="meta" role="status">No document yet.</div>
+<button id="sample">Try a sample PDF</button><div id="meta" role="status">No document yet.</div>
 <button id="del" hidden>Delete document</button><div id="panel" class="hint" hidden></div><div id="others" class="hint"></div><h2>Try asking</h2><div class="ideas"><button data-sum disabled>Summarise this document</button><button disabled>What are the key points?</button><button disabled>What dates are mentioned?</button><button disabled>What skills or requirements are listed?</button></div></aside>
 <section class="chat" aria-label="Chat"><div id="log" aria-live="polite"><p class="hint">Upload a PDF, then ask. Every answer links to the passage it came from.</p></div>
 <form id="ask"><input id="q" aria-label="Question" placeholder="Ask about your document" minlength="2" maxlength="500" required><button class="main" id="go" disabled>Ask</button></form></section>
@@ -58,7 +59,7 @@ line.replace(/^\s*[*-]\s+/,"").split(/(\*\*[^*]+\*\*|\[\d+(?:\s*,\s*\d+)*\])/).f
 if(/^\*\*/.test(part))p.append(el("strong","",part.slice(2,-2)));
 else if(/^\[\d/.test(part))part.match(/\d+/g).forEach(n=>{if(!d.sources[n-1])return;const b=el("button","cite",n);b.onclick=()=>{show(d.sources,n-1,question);openPage(d.sources[n-1])};p.append(b)});
 else p.append(part)});box.append(p)});
-const copy=el("button","","Copy answer");copy.onclick=()=>navigator.clipboard.writeText(d.answer).then(()=>copy.textContent="Copied");box.append(copy)}
+const copy=el("button","small","📋");copy.title="Copy answer";copy.setAttribute("aria-label",copy.title);copy.onclick=()=>navigator.clipboard.writeText(d.answer).then(()=>copy.textContent="✓");box.append(copy)}
 let previous="",previousAnswer="";
 async function ask(question,path){if(busy||!docId)return;lock(true);const box=el("div","a","Searching the document…");$("log").append(el("div","q",question),box);
 try{const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({doc_id:docId,question,previous,previous_answer:previousAnswer.slice(0,4000),extra_ids:[...document.querySelectorAll("#others input:checked")].map(c=>c.value)})});
@@ -68,14 +69,14 @@ for(;;){const{value,done}=await reader.read();if(done)break;buf+=dec.decode(valu
 for(const line of lines){const m=JSON.parse(line);if(m.error)throw Error(m.error);if(m.sources){d.sources=m.sources;show(d.sources,0,question)}if(m.text){d.answer+=m.text;box.textContent=d.answer;$("log").scrollTop=$("log").scrollHeight}if(m.ms!==undefined){ms=m.ms;d.check=m}}}
 if(ms===undefined)throw Error("The answer was cut off. Ask again.");
 render(box,d,question);box.append(el("small","hint",` ${(ms/1000).toFixed(1)} s · ${d.sources.length} passages · ${d.check.cited} of ${d.check.points} points cited`));
-["👍 Helpful","👎 Not helpful"].forEach((label,i)=>{const b=el("button","vote",label);b.onclick=async()=>{try{await call("/feedback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({helpful:!i})});box.querySelectorAll(".vote").forEach(v=>v.disabled=true);b.textContent="Saved"}catch(x){b.textContent=x.message}};box.append(b)});if(path==="/ask"){previous=question;previousAnswer=d.answer}
+["👍","👎"].forEach((label,i)=>{const b=el("button","vote small",label);b.title=i?"Not helpful":"Helpful";b.setAttribute("aria-label",b.title);b.onclick=async()=>{try{await call("/feedback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({helpful:!i})});box.querySelectorAll(".vote").forEach(v=>v.disabled=true);b.textContent="✓"}catch(x){b.textContent=x.message}};box.append(b)});if(path==="/ask"){previous=question;previousAnswer=d.answer}
 history.push(`## ${question}\n\n${d.answer}`);$("save").disabled=false}catch(x){box.textContent=x.message}lock(false);$("log").scrollTop=$("log").scrollHeight}
 function ready(id,name){docId=id;previous=previousAnswer="";history=[];$("save").disabled=true;$("meta").textContent=name;$("del").hidden=!id;try{id?localStorage.setItem("doc",JSON.stringify([id,name])):localStorage.removeItem("doc")}catch{}lock(false);listDocs()}
 var mine=[],username=null;
 function known(){return mine}
 function remember(list){mine=list.slice(-4)}
 function listDocs(){const rest=known().filter(d=>d[0]!==docId);$("others").replaceChildren(...(docId&&rest.length?[el("div","","Also search in:")]:[]),...(docId?rest:[]).map(([id,name])=>{const l=el("label"),c=el("input");c.type="checkbox";c.value=id;l.style.display="block";l.append(c," "+name);return l}))}
-$("del").onclick=async()=>{if(busy)return;try{await call("/doc/"+docId,{method:"DELETE"});remember(known().filter(d=>d[0]!==docId));ready(undefined,"Document deleted.");$("log").replaceChildren();$("sources").replaceChildren(el("h2","","Sources"))}catch(x){$("meta").textContent=x.message}};
+$("del").onclick=async()=>{if(busy||!confirm("Delete this document?"))return;try{await call("/doc/"+docId,{method:"DELETE"});remember(known().filter(d=>d[0]!==docId));ready(undefined,"Document deleted.");$("log").replaceChildren();$("sources").replaceChildren(el("h2","","Sources"))}catch(x){$("meta").textContent=x.message}};
 try{const saved=JSON.parse(localStorage.getItem("doc"));if(saved)ready(...saved)}catch{}
 const PDFJS="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/";
 const plain=t=>t.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
@@ -100,6 +101,8 @@ catch(x){$("authmsg").textContent=x.message}});
 call("/health").then(h=>{$("warn").hidden=!h.storage.includes("failed")}).catch(()=>{});
 $("erase").onclick=async()=>{const password=prompt("This deletes your account and all its files. Type your password to confirm.");if(!password)return;
 try{await call("/account",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});try{localStorage.removeItem("doc")}catch{}location.reload()}catch(x){alert(x.message)}};
+$("stats").hidden=!location.search.includes("admin");
+$("sample").onclick=async()=>{const r=await fetch("/sample.pdf");upload(new File([await r.blob()],"sample.pdf",{type:"application/pdf"}))};
 $("file").onchange=e=>upload(e.target.files[0]);
 ["dragover","dragleave","drop"].forEach(n=>$("drop").addEventListener(n,e=>{e.preventDefault();$("drop").classList.toggle("over",n==="dragover");if(n==="drop")upload(e.dataTransfer.files[0])}));
 document.querySelectorAll(".ideas button").forEach(b=>b.onclick=()=>ask(b.textContent,"sum" in b.dataset?"/summary":"/ask"));

@@ -92,7 +92,6 @@ def test_follow_up_uses_previous_question(monkeypatch):
 
 def test_one_visitor_cannot_use_the_whole_limit(monkeypatch):
     monkeypatch.setattr(app, "USER_LIMIT", 2)
-    app.visitors.clear()
     app.count_request("a"); app.count_request("a")
     with pytest.raises(HTTPException):
         app.count_request("a")
@@ -315,3 +314,39 @@ def test_deleting_an_account_removes_its_files(fake_embed):
 def test_quality_gate():
     import answers
     assert answers.passed(10, 12, 0.8) and not answers.passed(9, 12, 0.8)
+
+
+@pytest.fixture(autouse=True)
+def fresh_limits():
+    import store
+    store.run("DELETE FROM counters")
+
+
+def account(n):
+    import uuid
+    return {"name": f"t{n}{uuid.uuid4().hex[:8]}", "password": "longpassword"}
+
+
+def test_signups_are_limited_per_visitor():
+    client = TestClient(app.app)
+    codes = [client.post("/register", json=account(n)).status_code for n in range(7)]
+    assert codes == [200] * 5 + [429] * 2
+
+
+def test_login_lockout_expires(monkeypatch):
+    import store
+    client, user, now = TestClient(app.app), account(1), [900 * 1000]
+    monkeypatch.setattr(store.time, "time", lambda: now[0])
+    client.post("/register", json=user)
+    for _ in range(10):
+        client.post("/login", json={**user, "password": "wrongpassword"})
+    assert client.post("/login", json=user).status_code == 429
+    now[0] += 901
+    assert client.post("/login", json=user).status_code == 200
+
+
+def test_security_headers_and_sample_file():
+    client = TestClient(app.app)
+    headers = client.get("/").headers
+    assert "frame-ancestors 'none'" in headers["content-security-policy"] and headers["x-content-type-options"] == "nosniff"
+    assert client.get("/sample.pdf").content.startswith(b"%PDF")

@@ -32,8 +32,6 @@ def unexpected(request, error):
     return JSONResponse({"detail": f"Server error ({type(error).__name__}). Check the server logs."}, status_code=500)
 db = chromadb.EphemeralClient(settings=Settings(anonymized_telemetry=False))
 docs: "OrderedDict[str, dict]" = OrderedDict()
-usage = {"day": "", "count": 0}
-visitors: dict = {}
 timings: deque = deque(maxlen=200)
 votes = {"up": 0, "down": 0}
 errors: deque = deque(maxlen=20)
@@ -273,6 +271,25 @@ def home():
     return FileResponse("static/index.html")
 
 
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
+       "worker-src 'self' blob: https://cdnjs.cloudflare.com; connect-src 'self' https://cdnjs.cloudflare.com; "
+       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; "
+       "img-src 'self' data: blob:; frame-ancestors 'none'")
+
+
+@app.middleware("http")
+async def protect(request, call_next):
+    response = await call_next(request)
+    response.headers.update({"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff",
+                             "Referrer-Policy": "same-origin", "Strict-Transport-Security": "max-age=31536000"})
+    return response
+
+
+@app.get("/sample.pdf")
+def sample():
+    return FileResponse("static/sample.pdf", media_type="application/pdf")
+
+
 @app.get("/health")
 def health():
     return {"ok": True, "storage": store.status}
@@ -394,16 +411,10 @@ def client(request):
 
 
 def count_request(who):
-    today = time.strftime("%Y-%m-%d")
-    if usage["day"] != today:
-        usage.update(day=today, count=0)
-        visitors.clear()
-    if visitors.get(who, 0) >= USER_LIMIT:
+    if store.hit("ask:" + who, 86400) > USER_LIMIT:
         raise HTTPException(429, "You have used today's questions. Try tomorrow.")
-    if usage["count"] >= DAILY_LIMIT:
+    if store.hit("ask-all", 86400) > DAILY_LIMIT:
         raise HTTPException(429, "Daily demo limit reached. Try tomorrow.")
-    usage["count"] += 1
-    visitors[who] = visitors.get(who, 0) + 1
 
 
 def citation_check(answer, sources):
