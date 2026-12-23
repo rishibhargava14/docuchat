@@ -37,7 +37,14 @@ On a 100-page file of look-alike pages, search lost the right branch. See [docs/
 Retrieval results on a synthetic 50-question set (filled by the **evaluate** workflow):
 
 <!-- results -->
-_Not measured yet._
+50 questions, 15 passages
+
+| method | hit@3 | MRR@3 | ms/question |
+|---|---|---|---|
+| bm25 | 30% | 0.24 | 7 |
+| vector | 92% | 0.76 | 7 |
+| hybrid | 66% | 0.54 | 7 |
+| rerank | 88% | 0.73 | 73 |
 <!-- /results -->
 
 ## Known limits
