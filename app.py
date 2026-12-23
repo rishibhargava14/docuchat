@@ -14,6 +14,7 @@ from rank_bm25 import BM25Okapi
 
 import auth
 import store
+from textsplit import chunk, table_chunks, tokens
 
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 CACHE = os.getenv("MODEL_CACHE", "./models")
@@ -59,29 +60,10 @@ def reranker():
     return _models["r"]
 
 
-def tokens(text):
-    return re.findall(r"\w+", text.lower())
 
 
-def sections(text):
-    """Split a page at heading-like lines: short, capitalised, no end punctuation."""
-    out, head, body = [], "", []
-    for line in text.split("\n"):
-        words = line.split()
-        if 0 < len(words) <= 7 and words[0][0].isupper() and line.strip()[-1] not in ".,;:!?" and sum(w[0].isupper() for w in words) * 2 >= len(words):
-            if body:
-                out.append((head, "\n".join(body)))
-            head, body = ", ".join(filter(None, [head if not body else "", " ".join(words)])), []
-        else:
-            body.append(line)
-    out.append((head, "\n".join(body)))
-    return [(h, b) if b.strip() else ("", h) for h, b in out if h or b.strip()]
 
 
-def chunk(pages, size=180, overlap=40):
-    return [{"page": p["page"], "text": f"{head}: {p['text']}" if head else p["text"]}
-            for number, text in pages for head, body in sections(text)
-            for p in split_words([(number, body)], size, overlap)]
 
 
 def gemini(parts):
@@ -126,25 +108,6 @@ def gather(doc_ids, question, search):
     return merged[:8]
 
 
-def split_words(pages, size, overlap):
-    """Group whole sentences up to `size` words, repeating up to `overlap` words."""
-    out = []
-    for number, text in pages:
-        current = []
-        for sentence in re.split(r"(?<=[.!?])\s+|\n\s*\n", text):
-            words = sentence.split()
-            # a very long "sentence" (tables, lists) is cut by words
-            for piece in (words[i:i + size] for i in range(0, len(words), size)):
-                if current and sum(map(len, current)) + len(piece) > size:
-                    out.append({"page": number, "text": " ".join(w for s in current for w in s)})
-                    while current and sum(map(len, current)) > overlap:
-                        current.pop(0)
-                    if sum(map(len, current)) + len(piece) > size:
-                        current = []
-                current.append(piece)
-        if current:
-            out.append({"page": number, "text": " ".join(w for s in current for w in s)})
-    return out
 
 
 def register(doc_id, chunks, vectors):
@@ -307,11 +270,12 @@ def upload(request: Request, file: UploadFile = File(...), background: bool = Fa
     jobs[job_id] = {"state": "working", "done": 0, "total": 0, "owner": user}
     while len(jobs) > 50:
         jobs.popitem(last=False)
-    threading.Thread(target=run_job, args=(jobs[job_id], data, name, user, who), daemon=True).start()
+    store.put_cache("job:" + job_id, {"owner": user})
+    threading.Thread(target=run_job, args=(job_id, jobs[job_id], data, name, user, who), daemon=True).start()
     return {"job_id": job_id}
 
 
-def run_job(job, data, name, user, who):
+def run_job(job_id, job, data, name, user, who):
     with slot:
         try:
             result = process(data, name, user, who, lambda done, total: job.update(done=done, total=total))
@@ -321,6 +285,7 @@ def run_job(job, data, name, user, who):
         except Exception as error:
             record("upload", error)
             job.update(state="error", error="Could not process this file.")
+        store.put_cache("job:" + job_id, job)
 
 
 def process(data, name, user, who, progress=lambda done, total: None):
@@ -329,6 +294,8 @@ def process(data, name, user, who, progress=lambda done, total: None):
     except Exception:
         raise HTTPException(400, "Could not read that file. Upload a text PDF.")
     chunks = chunk(pages)
+    if chunks:
+        chunks += table_chunks(data)[:max(0, MAX_CHUNKS - len(chunks))]
     if not chunks:  # scanned PDF
         if len(pages) > 10:
             raise HTTPException(413, "Scanned PDFs are limited to 10 pages.")
@@ -356,6 +323,10 @@ def process(data, name, user, who, progress=lambda done, total: None):
 @app.get("/jobs/{job_id}")
 def job_status(job_id: str, request: Request):
     job = jobs.get(job_id)
+    if not job:
+        job = store.get_cache("job:" + job_id)
+        if job and "state" not in job:
+            job = {**job, "state": "error", "error": "The server restarted during the upload. Upload again."}
     if not job or job["owner"] != request.state.user:
         raise HTTPException(404, "Upload not found. Try again.")
     return {k: v for k, v in job.items() if k != "owner"}
@@ -400,9 +371,14 @@ def ask(body: Ask, request: Request):
 def summary(body: Doc, request: Request):
     auth.check(body.doc_id, request.state.user)
     get_doc(body.doc_id)
+    chunks = get_doc(body.doc_id)["chunks"]
+    saved = store.get_cache("summary:" + body.doc_id)
+    if saved:
+        lines = [{"sources": chunks}, {"text": saved["text"]}, {"ms": 0, **citation_check(saved["text"], len(chunks))}]
+        return Response("".join(json.dumps(x) + "\n" for x in lines), media_type="application/x-ndjson")
     count_request(client(request))
     chunks = get_doc(body.doc_id)["chunks"]
-    return reply("Summarise the whole document in at most 8 short bullet points.", chunks, time.perf_counter())
+    return reply("Summarise the whole document in at most 8 short bullet points.", chunks, time.perf_counter(), cache="summary:" + body.doc_id)
 
 
 def client(request):
@@ -445,7 +421,7 @@ def stats(x_admin_key: str = Header("")):
     return {"answers": len(ordered), "p50_ms": at(50), "p95_ms": at(95), **votes, "errors": list(errors)}
 
 
-def reply(question, passages, started):
+def reply(question, passages, started, cache=None):
     def lines():
         yield json.dumps({"sources": passages}) + "\n"
         answer = ""
@@ -460,6 +436,8 @@ def reply(question, passages, started):
             record("answer", error)
             yield json.dumps({"error": "Could not get an answer. Check the key and server logs."}) + "\n"
             return
+        if cache:
+            store.put_cache(cache, {"text": answer})
         ms = round((time.perf_counter() - started) * 1000)
         print(f"answered in {ms} ms using {len(passages)} passages")
         timings.append(ms)
@@ -481,4 +459,5 @@ def remove(doc_id: str, request: Request):
     auth.check(doc_id, request.state.user)
     forget(doc_id)
     store.delete(doc_id)
+    store.run("DELETE FROM cache WHERE k = ?", ("summary:" + doc_id,))
     return {"ok": True}

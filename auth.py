@@ -64,6 +64,31 @@ def sign_in(user, request, response):
     return {"ok": True}
 
 
+def new_code(name):
+    code = secrets.token_urlsafe(12)
+    store.run("INSERT INTO recovery VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET hash = excluded.hash",
+              (name, hashlib.sha256(code.encode()).hexdigest()))
+    return code
+
+
+class Reset(Account):
+    code: str = Field(max_length=60)
+
+
+@router.post("/reset")
+def reset(body: Reset, request: Request):
+    limit("reset", request, 5, 900)
+    name = body.name.lower()
+    rows = store.run("SELECT hash FROM recovery WHERE name = ?", (name,))
+    active = store.run("SELECT hash FROM users WHERE name = ? AND hash <> ''", (name,))
+    if not rows or not active or not hmac.compare_digest(hashlib.sha256(body.code.encode()).hexdigest(), rows[0][0]):
+        raise HTTPException(401, "Wrong name or recovery code.")
+    salt = secrets.token_hex(16)
+    store.run("UPDATE users SET salt = ?, hash = ? WHERE name = ?", (salt, digest(body.password, salt), name))
+    store.run("DELETE FROM recovery WHERE name = ?", (name,))
+    return {"ok": True, "recovery_code": new_code(name)}
+
+
 @router.post("/register")
 def register(body: Account, request: Request, response: Response):
     limit("register", request, 5, 3600)
@@ -71,7 +96,7 @@ def register(body: Account, request: Request, response: Response):
         raise HTTPException(409, "That name is taken.")
     salt = secrets.token_hex(16)
     store.run("INSERT INTO users VALUES (?, ?, ?)", (body.name.lower(), salt, digest(body.password, salt)))
-    return sign_in("user:" + body.name.lower(), request, response)
+    return {**sign_in("user:" + body.name.lower(), request, response), "recovery_code": new_code(body.name.lower())}
 
 
 @router.post("/login")

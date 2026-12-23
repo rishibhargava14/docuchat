@@ -19,7 +19,9 @@ SCHEMA = ["CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, data TEXT, crea
           "CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, data BYTEA)",
           "CREATE TABLE IF NOT EXISTS owners (id TEXT PRIMARY KEY, owner TEXT)",
           "CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, salt TEXT, hash TEXT)",
-          "CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER)"]
+          "CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER)",
+          "CREATE TABLE IF NOT EXISTS cache (k TEXT PRIMARY KEY, v TEXT)",
+          "CREATE TABLE IF NOT EXISTS recovery (name TEXT PRIMARY KEY, hash TEXT)"]
 VECTORS = ["CREATE EXTENSION IF NOT EXISTS vector",
            "CREATE TABLE IF NOT EXISTS vectors (id TEXT, n INTEGER, embedding vector(384), PRIMARY KEY (id, n))"]
 
@@ -77,6 +79,15 @@ def hit(key, window):
     """Count one event in the current time window. Survives restarts and expires by itself."""
     slot = f"{key}@{int(time.time() // window)}"
     return run("INSERT INTO counters VALUES (?, 1) ON CONFLICT (k) DO UPDATE SET n = counters.n + 1 RETURNING n", (slot,))[0][0]
+
+
+def put_cache(key, value):
+    run("INSERT INTO cache VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", (key, json.dumps(value)))
+
+
+def get_cache(key):
+    rows = run("SELECT v FROM cache WHERE k = ?", (key,))
+    return json.loads(rows[0][0]) if rows else None
 
 
 def save(doc_id, chunks, vectors):

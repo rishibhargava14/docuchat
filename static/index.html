@@ -39,7 +39,7 @@ button.small{padding:3px 10px;margin:2px}header{flex-wrap:wrap}#sample{display:b
 <form id="ask"><input id="q" aria-label="Question" placeholder="Ask about your document" minlength="2" maxlength="500" required><button class="main" id="go" disabled>Ask</button></form></section>
 <aside id="sources" aria-label="Sources"><h2>Sources</h2><p class="hint">Passages used in an answer appear here.</p></aside>
 </main>
-<dialog id="login"><h2>Your workspace</h2><p><input id="user" placeholder="Name" aria-label="Name"> <input id="pass" type="password" placeholder="Password, 8+ characters" aria-label="Password"></p><button class="main" data-go="/login">Log in</button> <button data-go="/register">Create account</button> <button data-go="">Cancel</button><p id="authmsg" role="status"></p></dialog>
+<dialog id="login"><h2>Your workspace</h2><p><input id="user" placeholder="Name" aria-label="Name"> <input id="pass" type="password" placeholder="Password, 8+ characters" aria-label="Password"></p><button class="main" data-go="/login">Log in</button> <button data-go="/register">Create account</button> <button data-go="">Cancel</button> <button id="forgot">Forgot password</button><p id="authmsg" role="status"></p></dialog>
 <dialog id="viewer" aria-label="PDF page"><button id="close">Close</button> <span id="where" role="status"></span><canvas id="page"></canvas></dialog>
 <script>
 const $=i=>document.getElementById(i);let docId,busy=false,history=[];
@@ -67,7 +67,7 @@ if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(typeof d.detail==="
 const d={answer:"",sources:[]},reader=r.body.getReader(),dec=new TextDecoder();let buf="",ms;
 for(;;){const{value,done}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});const lines=buf.split("\n");buf=lines.pop();
 for(const line of lines){const m=JSON.parse(line);if(m.error)throw Error(m.error);if(m.sources){d.sources=m.sources;show(d.sources,0,question)}if(m.text){d.answer+=m.text;box.textContent=d.answer;$("log").scrollTop=$("log").scrollHeight}if(m.ms!==undefined){ms=m.ms;d.check=m}}}
-if(ms===undefined)throw Error("The answer was cut off. Ask again.");
+if(ms===undefined)throw Error("The answer was cut off. Ask again.");if(d.sources.length>12){const used=new Set((d.answer.match(/\[[\d, ]+\]/g)||[]).join(",").match(/\d+/g)?.map(Number));[...$("sources").querySelectorAll(".src")].forEach((c,i)=>c.hidden=!used.has(i+1))}
 render(box,d,question);box.append(el("small","hint",` ${(ms/1000).toFixed(1)} s · ${d.sources.length} passages · ${d.check.cited} of ${d.check.points} points cited`));
 ["👍","👎"].forEach((label,i)=>{const b=el("button","vote small",label);b.title=i?"Not helpful":"Helpful";b.setAttribute("aria-label",b.title);b.onclick=async()=>{try{await call("/feedback",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({helpful:!i})});box.querySelectorAll(".vote").forEach(v=>v.disabled=true);b.textContent="✓"}catch(x){b.textContent=x.message}};box.append(b)});if(path==="/ask"){previous=question;previousAnswer=d.answer}
 history.push(`## ${question}\n\n${d.answer}`);$("save").disabled=false}catch(x){box.textContent=x.message}lock(false);$("log").scrollTop=$("log").scrollHeight}
@@ -96,13 +96,15 @@ $("close").onclick=()=>$("viewer").close();
 call("/me").then(d=>{username=d.name;remember(d.docs);$("account").textContent=username?"Log out "+username:"Log in";$("erase").hidden=!username;listDocs()}).catch(()=>{});
 $("account").onclick=async()=>{if(!username){$("login").showModal();return}await call("/logout",{method:"POST"});try{localStorage.removeItem("doc")}catch{}location.reload()};
 document.querySelectorAll("[data-go]").forEach(b=>b.onclick=async()=>{if(!b.dataset.go){$("login").close();return}
-try{await call(b.dataset.go,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:$("user").value,password:$("pass").value})});location.reload()}
+try{const d=await call(b.dataset.go,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:$("user").value,password:$("pass").value})});if(d.recovery_code)prompt("Copy and keep this recovery code. It is shown only once.",d.recovery_code);location.reload()}
 catch(x){$("authmsg").textContent=x.message}});
 call("/health").then(h=>{$("warn").hidden=!h.storage.includes("failed")}).catch(()=>{});
 $("erase").onclick=async()=>{const password=prompt("This deletes your account and all its files. Type your password to confirm.");if(!password)return;
 try{await call("/account",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});try{localStorage.removeItem("doc")}catch{}location.reload()}catch(x){alert(x.message)}};
 $("stats").hidden=!location.search.includes("admin");
 $("sample").onclick=async()=>{const r=await fetch("/sample.pdf");upload(new File([await r.blob()],"sample.pdf",{type:"application/pdf"}))};
+$("forgot").onclick=async()=>{const code=prompt("Type your name and a NEW password in the boxes first. Recovery code:");if(!code)return;
+try{const d=await call("/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:$("user").value,password:$("pass").value,code})});prompt("Password changed. Your new recovery code:",d.recovery_code);$("authmsg").textContent="Now log in."}catch(x){$("authmsg").textContent=x.message}};
 $("file").onchange=e=>upload(e.target.files[0]);
 ["dragover","dragleave","drop"].forEach(n=>$("drop").addEventListener(n,e=>{e.preventDefault();$("drop").classList.toggle("over",n==="dragover");if(n==="drop")upload(e.dataTransfer.files[0])}));
 document.querySelectorAll(".ideas button").forEach(b=>b.onclick=()=>ask(b.textContent,"sum" in b.dataset?"/summary":"/ask"));

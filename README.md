@@ -3,6 +3,16 @@ Ask questions about PDFs and get answers with citations you can check on the pag
 
 **Live demo:** https://docuchat-geyy.onrender.com (free hosting: the first load can take a minute). Click **Try a sample PDF**.
 
+![DocuChat screenshot](docs/screenshot.png)
+
+**Demo video:** _add link_
+
+## The problem
+Answers from long documents are only useful if you can check them. DocuChat shows the exact page behind each answer.
+
+## A bug worth reading about
+On a 100-page file of look-alike pages, search lost the right branch. See [docs/EXPLAIN.md](docs/EXPLAIN.md).
+
 ## What it does
 - Hybrid search (BM25 + vectors), rank fusion, cross-encoder re-ranking, Gemini answers
 - Click a citation to see the passage highlighted on the PDF page
@@ -31,5 +41,5 @@ _Not measured yet._
 <!-- /results -->
 
 ## Known limits
-Tables are not parsed. No password reset. Upload progress and error history are lost on restart.
+Only simple ruled tables are read, on the first 30 pages. Password reset needs the recovery code. Uploads interrupted by a restart must be repeated.
 Gemini's free tier may use prompts for training, so do not upload private files.

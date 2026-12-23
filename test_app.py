@@ -350,3 +350,48 @@ def test_security_headers_and_sample_file():
     headers = client.get("/").headers
     assert "frame-ancestors 'none'" in headers["content-security-policy"] and headers["x-content-type-options"] == "nosniff"
     assert client.get("/sample.pdf").content.startswith(b"%PDF")
+
+
+def test_tables_become_labelled_rows():
+    import io, textsplit
+    from reportlab.platypus import SimpleDocTemplate, Table
+    buffer = io.BytesIO()
+    SimpleDocTemplate(buffer).build([Table([["City", "Limit"], ["Pune", "4000"]], style=[("GRID", (0, 0), (-1, -1), 1, "black")])])
+    assert textsplit.table_chunks(buffer.getvalue()) == [{"page": 1, "text": "Table row: City: Pune; Limit: 4000"}]
+
+
+def test_recovery_code_resets_password_once():
+    client, user = TestClient(app.app), account(9)
+    code = client.post("/register", json=user).json()["recovery_code"]
+    body = {"name": user["name"], "password": "brandnewpass", "code": code}
+    assert client.post("/reset", json={**body, "code": "wrong"}).status_code == 401
+    assert client.post("/reset", json=body).status_code == 200
+    assert client.post("/login", json={"name": user["name"], "password": "brandnewpass"}).status_code == 200
+    assert client.post("/reset", json=body).status_code == 401
+
+
+def test_summary_is_cached(monkeypatch):
+    import uuid
+    calls, doc = [], "c" + uuid.uuid4().hex
+    app.docs[doc] = {"chunks": [{"page": 1, "text": "x"}]}
+    monkeypatch.setattr(app, "generate", lambda q, p: calls.append(1) or "Short [1].")
+    client = TestClient(app.app)
+    first, second = client.post("/summary", json={"doc_id": doc}), client.post("/summary", json={"doc_id": doc})
+    app.docs.pop(doc)
+    assert len(calls) == 1 and "Short [1]." in second.text.replace('"}\\n{"text": "', "")
+
+
+def test_upload_lost_in_a_restart_is_reported(fake_embed):
+    client = TestClient(app.app)
+    job = client.post("/upload?background=1", files={"file": ("p.pdf", pdf_bytes())}).json()["job_id"]
+    import time
+    time.sleep(1)
+    app.jobs.clear()  # a restart
+    assert client.get(f"/jobs/{job}").json()["state"] in ("done", "error")
+
+
+def test_quality_check_needs_a_citation():
+    import answers
+    assert answers.verdict("18 days [1].", "YES", answerable=True)
+    assert not answers.verdict("18 days.", "YES", answerable=True)
+    assert not answers.verdict("18 days [1].", "NO", answerable=True)

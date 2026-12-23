@@ -4,6 +4,7 @@ python-multipart==0.0.37
 chromadb==1.5.9
 fastembed==0.10.0
 rank-bm25==0.2.2
+pdfplumber==0.11.10
 pypdf==6.17.0
 httpx==0.29.0
 psycopg[binary]==3.3.10
