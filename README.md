@@ -5,8 +5,6 @@ Ask questions about PDFs and get answers with citations you can check on the pag
 
 ![DocuChat screenshot](docs/screenshot.png)
 
-**Demo video:** _add link_
-
 ## The problem
 Answers from long documents are only useful if you can check them. DocuChat shows the exact page behind each answer.
 
@@ -46,6 +44,14 @@ Retrieval results on a synthetic 50-question set (filled by the **evaluate** wor
 | hybrid | 66% | 0.54 | 7 |
 | rerank | 88% | 0.73 | 73 |
 <!-- /results -->
+
+Exact name and code lookups (40 questions):
+
+<!-- lookups -->
+_Filled by the evaluate workflow._
+<!-- /lookups -->
+
+**What I learned:** on reworded questions, vector search alone found the right passage more often than equal-weight hybrid search. `weighted` trusts vectors three times more; set `VECTOR_WEIGHT=3` only if it wins on both tables. Both test sets are small and made up.
 
 ## Known limits
 Only simple ruled tables are read, on the first 30 pages. Password reset needs the recovery code. Uploads interrupted by a restart must be repeated.

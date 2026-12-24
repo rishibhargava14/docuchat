@@ -320,6 +320,7 @@ def test_quality_gate():
 def fresh_limits():
     import store
     store.run("DELETE FROM counters")
+    store.run("DELETE FROM cache")
 
 
 def account(n):
@@ -395,3 +396,20 @@ def test_quality_check_needs_a_citation():
     assert answers.verdict("18 days [1].", "YES", answerable=True)
     assert not answers.verdict("18 days.", "YES", answerable=True)
     assert not answers.verdict("18 days [1].", "NO", answerable=True)
+
+
+def test_broad_questions_read_the_whole_document(monkeypatch):
+    app.docs["b1"] = {"chunks": [{"page": n, "text": f"part {n}"} for n in range(1, 21)]}
+    monkeypatch.setattr(app, "retrieve", lambda d, q: [{"page": 1, "text": "part 1"}])
+    assert len(app.gather(["b1"], "What are the key points?", "s")) == 20
+    assert len(app.gather(["b1"], "Who is the manager?", "s")) == 1
+    app.docs.pop("b1")
+
+
+def test_signup_errors_are_readable():
+    reply = TestClient(app.app).post("/register", json={"name": "two words", "password": "longpassword"})
+    assert reply.status_code == 422 and "no spaces" in reply.json()["detail"]
+
+
+def test_vector_weight_changes_the_fusion():
+    assert app.fuse([1, 2], [2, 1], 3)[0] == 1 and app.fuse([1, 2], [2, 1], 0.3)[0] == 2

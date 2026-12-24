@@ -1,5 +1,8 @@
 name: evaluate
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    paths: ["app.py", "compare.py", "eval/**", "textsplit.py"]
 permissions:
   contents: write
 jobs:
@@ -11,6 +14,7 @@ jobs:
         with: {python-version: "3.11"}
       - run: pip install -r requirements.txt
       - run: python compare.py eval/handbook.txt eval/questions.json 30
+      - run: python compare.py eval/branches.txt eval/branches.json 20 lookups
       - run: |
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com

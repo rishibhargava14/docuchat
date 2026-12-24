@@ -102,7 +102,7 @@ call("/health").then(h=>{$("warn").hidden=!h.storage.includes("failed")}).catch(
 $("erase").onclick=async()=>{const password=prompt("This deletes your account and all its files. Type your password to confirm.");if(!password)return;
 try{await call("/account",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({password})});try{localStorage.removeItem("doc")}catch{}location.reload()}catch(x){alert(x.message)}};
 $("stats").hidden=!location.search.includes("admin");
-$("sample").onclick=async()=>{const r=await fetch("/sample.pdf");upload(new File([await r.blob()],"sample.pdf",{type:"application/pdf"}))};
+$("sample").onclick=async()=>{if(busy)return;const had=known().find(d=>d[1]==="sample.pdf");if(had){ready(...had);$("log").replaceChildren(el("p","hint","Sample ready. Ask a question."));return}const r=await fetch("/sample.pdf");upload(new File([await r.blob()],"sample.pdf",{type:"application/pdf"}))};
 $("forgot").onclick=async()=>{const code=prompt("Type your name and a NEW password in the boxes first. Recovery code:");if(!code)return;
 try{const d=await call("/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:$("user").value,password:$("pass").value,code})});prompt("Password changed. Your new recovery code:",d.recovery_code);$("authmsg").textContent="Now log in."}catch(x){$("authmsg").textContent=x.message}};
 $("file").onchange=e=>upload(e.target.files[0]);

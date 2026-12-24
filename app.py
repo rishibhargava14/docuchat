@@ -4,6 +4,7 @@ from collections import OrderedDict, deque
 import chromadb
 import httpx
 from chromadb.config import Settings
+from fastapi.exceptions import RequestValidationError
 from fastapi import FastAPI, File, HTTPException, UploadFile, Request, Header
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastembed import TextEmbedding
@@ -19,12 +20,21 @@ from textsplit import chunk, table_chunks, tokens
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 CACHE = os.getenv("MODEL_CACHE", "./models")
 RERANK = os.getenv("RERANK", "1") == "1"
+WEIGHT = float(os.getenv("VECTOR_WEIGHT", "1"))
 DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "100"))
 MAX_BYTES, MAX_CHUNKS, MAX_DOCS = 5 * 1024 * 1024, 300, 5
 
 app = FastAPI(title="DocuChat")
 app.middleware("http")(auth.identify)
 app.include_router(auth.router)
+
+
+@app.exception_handler(RequestValidationError)
+def invalid(request, error):
+    field = str(error.errors()[0]["loc"][-1])
+    hints = {"name": "Name: 3 to 30 letters, numbers or _, with no spaces.",
+             "password": "Password: at least 8 characters.", "question": "Type a question of 2 to 500 characters."}
+    return JSONResponse({"detail": hints.get(field, f"Check the {field} field.")}, status_code=422)
 
 
 @app.exception_handler(Exception)
@@ -98,6 +108,8 @@ def plan(question, search):
 
 
 def gather(doc_ids, question, search):
+    if BROAD.search(question):  # a few passages cannot answer "what are the key points?"
+        return [c for d in doc_ids for c in get_doc(d)["chunks"]][:MAX_CHUNKS]
     queries = plan(question, search)
     results = [retrieve(d, q) for q in queries for d in doc_ids]
     merged = []
@@ -164,6 +176,18 @@ def name_matches(chunks, question):
     return found
 
 
+def fuse(semantic, keyword, weight):
+    """Reciprocal rank fusion; `weight` says how much more to trust meaning than exact words."""
+    scores = {}
+    for ranking, w in ((semantic, weight), (keyword, 1)):
+        for rank, i in enumerate(ranking):
+            scores[i] = scores.get(i, 0) + w / (60 + rank)
+    return sorted(scores, key=lambda i: -scores[i])
+
+
+BROAD = re.compile(r"key points|main points|summar|overview|what dates|skills or requirements", re.I)
+
+
 def retrieve(doc_id, question, k=4, mode="rerank" if RERANK else "hybrid"):
     doc = get_doc(doc_id)
     n = min(12, len(doc["chunks"]))
@@ -174,11 +198,7 @@ def retrieve(doc_id, question, k=4, mode="rerank" if RERANK else "hybrid"):
     keyword = sorted(range(len(scores)), key=lambda i: -scores[i])[:n]
     if mode in ("bm25", "vector"):
         return [doc["chunks"][i] for i in (keyword if mode == "bm25" else semantic)[:k]]
-    fused = {}
-    for ranking in (semantic, keyword):  # reciprocal rank fusion
-        for rank, i in enumerate(ranking):
-            fused[i] = fused.get(i, 0) + 1 / (60 + rank)
-    best = sorted(fused, key=lambda i: -fused[i])[:n]
+    best = fuse(semantic, keyword, WEIGHT if mode != "weighted" else 3)[:n]
     if mode == "rerank":
         ranked = reranker().rerank(question, [doc["chunks"][i]["text"] for i in best], batch_size=4)
         best = [i for _, i in sorted(zip(ranked, best), reverse=True)]

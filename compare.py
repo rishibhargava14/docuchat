@@ -3,6 +3,8 @@ import json, sys, time
 from pypdf import PdfReader
 import app
 
+MARK = sys.argv[4] if len(sys.argv) > 4 else "results"
+
 pdf, questions = sys.argv[1], json.load(open(sys.argv[2]))
 if pdf.endswith(".txt"):
     pages = [(1, open(pdf).read())]
@@ -13,7 +15,7 @@ doc = app.index(app.chunk(pages, size=size, overlap=size // 5))
 app.retrieve(doc, "warm up", mode="rerank")
 flat = lambda t: " ".join(t.lower().split())
 rows = [f"{len(questions)} questions, {len(app.docs[doc]['chunks'])} passages", "", "| method | hit@3 | MRR@3 | ms/question |", "|---|---|---|---|"]
-for mode in ("bm25", "vector", "hybrid", "rerank"):
+for mode in ("bm25", "vector", "hybrid", "weighted", "rerank"):
     start, hits, mrr = time.perf_counter(), 0, 0.0
     for item in questions:
         found = app.retrieve(doc, item["q"], k=3, mode=mode)
@@ -24,7 +26,7 @@ for mode in ("bm25", "vector", "hybrid", "rerank"):
 app.store.delete(doc)
 table = "\n".join(rows)
 print(table)
-head, _, rest = open("README.md").read().partition("<!-- results -->")
-tail = rest.partition("<!-- /results -->")[2]
+head, _, rest = open("README.md").read().partition(f"<!-- {MARK} -->")
+tail = rest.partition(f"<!-- /{MARK} -->")[2]
 if rest:
-    open("README.md", "w").write(f"{head}<!-- results -->\n{table}\n<!-- /results -->{tail}")
+    open("README.md", "w").write(f"{head}<!-- {MARK} -->\n{table}\n<!-- /{MARK} -->{tail}")
