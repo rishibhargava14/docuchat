@@ -39,16 +39,25 @@ Retrieval results on a synthetic 50-question set (filled by the **evaluate** wor
 
 | method | hit@3 | MRR@3 | ms/question |
 |---|---|---|---|
-| bm25 | 30% | 0.24 | 7 |
-| vector | 92% | 0.76 | 7 |
-| hybrid | 66% | 0.54 | 7 |
-| rerank | 88% | 0.73 | 73 |
+| bm25 | 30% | 0.24 | 11 |
+| vector | 92% | 0.76 | 11 |
+| hybrid | 66% | 0.54 | 11 |
+| weighted | 84% | 0.68 | 11 |
+| rerank | 88% | 0.73 | 119 |
 <!-- /results -->
 
 Exact name and code lookups (40 questions):
 
 <!-- lookups -->
-_Filled by the evaluate workflow._
+40 questions, 40 passages
+
+| method | hit@3 | MRR@3 | ms/question |
+|---|---|---|---|
+| bm25 | 100% | 1.00 | 12 |
+| vector | 95% | 0.82 | 11 |
+| hybrid | 100% | 1.00 | 12 |
+| weighted | 100% | 1.00 | 11 |
+| rerank | 100% | 1.00 | 85 |
 <!-- /lookups -->
 
 **What I learned:** on reworded questions, vector search alone found the right passage more often than equal-weight hybrid search. `weighted` trusts vectors three times more; set `VECTOR_WEIGHT=3` only if it wins on both tables. Both test sets are small and made up.
